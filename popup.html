@@ -23,9 +23,16 @@
 
   <section>
     <h2>On this video</h2>
-    <input id="filter" type="search" placeholder="Filter languages…" autocomplete="off">
+    <div class="row tight">
+      <input id="filter" type="search" placeholder="Filter languages…" autocomplete="off">
+      <select id="dlFormat" title="Format for ⬇ downloads">
+        <option value="srt">.srt</option>
+        <option value="vtt">.vtt</option>
+      </select>
+    </div>
     <ul id="available" class="list scroll"></ul>
     <p id="availableEmpty" class="muted" hidden></p>
+    <p id="dlMsg" class="muted" hidden></p>
     <div id="translateRow" class="row" hidden>
       <select id="translateSelect"></select>
       <button id="translateAdd" type="button">Add translation</button>

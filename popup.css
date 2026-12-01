@@ -72,3 +72,9 @@ input[type=search] { width: 100%; padding: 5px 8px; }
 .switch input:checked + span::after { transform: translateX(16px); }
 [hidden] { display: none !important; }
 .notice { white-space: pre-line; user-select: text; }
+.row.tight { margin-top: 0; }
+.row.tight input { flex: 1; min-width: 0; }
+.row.tight select { flex: 0 0 auto; padding: 3px; }
+.dl { width: 24px; padding: 2px 0; }
+button:disabled { opacity: .3; cursor: default; }
+button:disabled:hover { border-color: var(--line); }

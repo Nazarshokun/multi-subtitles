@@ -125,8 +125,12 @@ function statusEl(status) {
   return el('span', { class: 'status' + (isErr ? ' error' : ''), title: status }, isErr ? 'failed' : status);
 }
 
+const VERSION = chrome.runtime.getManifest().version;
+const isStale = () => frames.some(f => f.result.version !== VERSION);
+
 function notice() {
   if (pageError) return pageError;
+  if (isStale()) return 'The extension was updated. Reload this tab (Cmd+R) so the page uses the new version.';
   if (!frames.length) return 'No video found on this page yet. Start the video, then open this menu again.';
   const site = (frames.find(f => f.result.isTop) || frames[0]).result.site;
   const hasSiteTracks = available.some(t => !t.lang.startsWith('file:'));
@@ -204,6 +208,10 @@ function render(force) {
     const st = t.notLoaded ? statusEl('not loaded') : null;
     if (st) li.append(st);
     li.append(el('span', { class: 'code' }, t.lang.startsWith('file:') ? 'file' : t.lang));
+    const dl = el('button', { type: 'button', class: 'dl', title: 'Download ' + t.label + ' as a subtitle file' }, '⬇');
+    dl.disabled = !!t.notLoaded;
+    dl.onclick = () => downloadLang(t);
+    li.append(dl);
     list.append(li);
   }
   $('availableEmpty').hidden = shown.length > 0 || !available.length;
@@ -252,7 +260,35 @@ function bindControls() {
   });
 }
 
+// ------------------------------------------------------------------ download a language as a file
+async function downloadLang(t) {
+  const msg = $('dlMsg');
+  msg.hidden = false;
+  msg.textContent = 'Preparing ' + t.label + '…';
+  const format = $('dlFormat').value;
+  try {
+    const ids = frames.filter(f => f.result.tracks.some(x => x.lang === t.lang)).map(f => f.frameId);
+    const res = await runInFrames({ type: 'export', lang: t.lang, format }, ids);
+    const r = res.map(x => x.result).find(x => x && x.text) || (res[0] && res[0].result);
+    if (!r || !r.text) {
+      if (r && r.error) throw new Error(r.error);
+      throw new Error(isStale() ? 'reload this tab (Cmd+R) first. It still runs the older version of the extension.' : 'nothing came back from the page.');
+    }
+    const url = URL.createObjectURL(new Blob([r.text], { type: 'text/plain;charset=utf-8' }));
+    const a = el('a', { href: url, download: r.name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    msg.textContent = `Saved ${r.name} (${r.count} lines) to your Downloads folder.`;
+  } catch (e) {
+    msg.textContent = 'Could not download: ' + ((e && e.message) || e);
+  }
+}
+
 async function main() {
+  try { const f = localStorage.getItem('dlFormat'); if (f) $('dlFormat').value = f; } catch (e) { /* ignore */ }
+  $('dlFormat').addEventListener('change', e => { try { localStorage.setItem('dlFormat', e.target.value); } catch (err) { /* ignore */ } });
   settings = { ...DEFAULTS, ...(await chrome.storage.sync.get(DEFAULTS)) };
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab ? tab.id : null;

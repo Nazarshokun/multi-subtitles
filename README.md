@@ -22,6 +22,7 @@ Start a video, click the extension icon and tick the languages you want.
 - The colour square changes a line's colour.
 - **Look** changes the text size, the height of the lines and the background.
 - **Hide the site's own subtitles** stops the same line from showing twice.
+- **⬇** next to a language saves it as a subtitle file in your Downloads folder. Choose `.srt` or `.vtt` in the box beside the filter. The file is named after the video, for example `BoJack Horseman.it.srt`.
 - **Subtitle file** loads your own `.srt` or `.vtt` file. It lasts until the page is reloaded.
 
 Your choice is saved as language codes (for example `it`, `en`), so later episodes and videos show the same languages automatically.

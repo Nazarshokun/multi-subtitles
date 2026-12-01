@@ -21,6 +21,7 @@
   };
   const PALETTE = ['#ffffff', '#ffe066', '#8fd3ff', '#b8f5c4', '#ffb3c7', '#d7b8ff'];
   const RANK = { sub: 0, cc: 1, tr: 2, asr: 3 };
+  const VERSION = chrome.runtime.getManifest().version;
 
   let settings = { ...DEFAULTS };
   let dirty = true;
@@ -445,6 +446,7 @@
     const e = siteEntry();
     return {
       isTop: window === window.top,
+      version: VERSION,
       hasVideo: !!v,
       site: SITE,
       tracks: avail.map(t => ({ id: t.id, lang: t.lang, label: t.label, kind: t.kind, notLoaded: !!t.notLoaded, status: statusOf(t) })),
@@ -468,11 +470,67 @@
     return { ok: !st.error, count: st.cues ? st.cues.length : 0, error: st.error };
   }
 
+
+  // ------------------------------------------------------------------ download (export) a language as a file
+  function stamp(sec, sep) {
+    const ms = Math.max(0, Math.round(sec * 1000));
+    const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60;
+    const pad = (n, w = 2) => String(n).padStart(w, '0');
+    return `${pad(h)}:${pad(m)}:${pad(s)}${sep}${pad(ms % 1000, 3)}`;
+  }
+  function toSrt(cues) {
+    return cues.map((c, i) => `${i + 1}\n${stamp(c.start, ',')} --> ${stamp(c.end, ',')}\n${c.text}\n`).join('\n');
+  }
+  function toVtt(cues) {
+    return 'WEBVTT\n\n' + cues.map(c => `${stamp(c.start, '.')} --> ${stamp(c.end, '.')}\n${c.text}\n`).join('\n');
+  }
+  function videoTitle() {
+    let t = '';
+    if (IS_NETFLIX) {
+      const el = document.querySelector('[data-uia="video-title"]');
+      if (el) t = [...el.querySelectorAll('h4, span')].map(n => n.textContent.trim()).filter(Boolean).join(' ') || el.textContent;
+    }
+    if (!t) t = document.title.replace(/\s*[-|–]\s*(YouTube|Netflix)\s*$/i, '');
+    t = t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+    return t || 'subtitles';
+  }
+
+  async function exportLang(lang, format) {
+    const v = getVideo(true);
+    const c = availableTracks(v).filter(t => t.lang === lang)
+      .sort((a, b) => (a.notLoaded ? 1 : 0) - (b.notLoaded ? 1 : 0) || (RANK[a.kind] ?? 9) - (RANK[b.kind] ?? 9));
+    const tr = c[0];
+    if (!tr) return { error: 'This language is not on this video.' };
+    if (tr.notLoaded) return { error: "Netflix hasn't sent this language yet. Pick it once in Netflix's subtitle menu." };
+    let cues;
+    if (tr.src === 'texttrack') {
+      const tt = tr.tt;
+      if (tt.mode === 'disabled') tt.mode = 'hidden';
+      for (let i = 0; i < 50 && (!tt.cues || !tt.cues.length); i++) await new Promise(r => setTimeout(r, 100));
+      cues = [...(tt.cues || [])].map(q => ({ start: q.startTime, end: q.endTime, text: cleanText(q.text || '') })).filter(q => q.text);
+    } else {
+      ensureCues(tr);
+      const st = cueStore.get(tr.id);
+      for (let i = 0; i < 150 && st.loading; i++) await new Promise(r => setTimeout(r, 100));
+      if (st.loading) return { error: 'Download timed out.' };
+      if (st.error) return { error: st.error };
+      cues = st.cues;
+    }
+    if (!cues || !cues.length) return { error: 'No subtitle lines found.' };
+    const safeLang = lang.replace(/^file:/, '').replace(/[^\w.-]+/g, '_');
+    return {
+      name: `${videoTitle()}.${safeLang}.${format === 'vtt' ? 'vtt' : 'srt'}`,
+      text: format === 'vtt' ? toVtt(cues) : toSrt(cues),
+      count: cues.length
+    };
+  }
+
   window.__multiSub = {
     handle: async msg => {
       if (!msg) return null;
       if (msg.type === 'describe') return describe();
       if (msg.type === 'addFile') return addFile(msg.name, msg.text);
+      if (msg.type === 'export') return exportLang(msg.lang, msg.format);
       return null;
     }
   };
