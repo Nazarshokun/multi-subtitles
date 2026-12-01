@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Multi Subtitles</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>Multi Subtitles</h1>
+    <label class="switch" title="Turn the extra subtitles on or off">
+      <input type="checkbox" id="enabled"><span></span>
+    </label>
+  </header>
+
+  <p id="notice" class="notice" hidden></p>
+
+  <section>
+    <h2>Showing <small>top to bottom</small></h2>
+    <ul id="showing" class="list"></ul>
+    <p id="showingEmpty" class="muted">Tick two or more languages below.</p>
+  </section>
+
+  <section>
+    <h2>On this video</h2>
+    <input id="filter" type="search" placeholder="Filter languages…" autocomplete="off">
+    <ul id="available" class="list scroll"></ul>
+    <p id="availableEmpty" class="muted" hidden></p>
+    <div id="translateRow" class="row" hidden>
+      <select id="translateSelect"></select>
+      <button id="translateAdd" type="button">Add translation</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Subtitle file</h2>
+    <label class="file">
+      <input type="file" id="file" accept=".srt,.vtt,.ttml,.dfxp,.xml">
+      <span>Load an .srt or .vtt file…</span>
+    </label>
+    <p id="fileMsg" class="muted"></p>
+  </section>
+
+  <section>
+    <h2>Look</h2>
+    <label class="slider">Text size <input type="range" id="fontSize" min="2" max="8" step="0.1"></label>
+    <label class="slider">Height from bottom <input type="range" id="bottom" min="0" max="45" step="1"></label>
+    <label class="slider">Background <input type="range" id="bgOpacity" min="0" max="1" step="0.05"></label>
+    <label class="check"><input type="checkbox" id="hideNative"> Hide the site's own subtitles</label>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>
