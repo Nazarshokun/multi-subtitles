@@ -209,9 +209,32 @@
     post({ type: 'tracks', key: vid, tracks, translations, needsTemplate: !templateFor(vid) });
   }
 
+  // YouTube only answers caption requests that carry its player's tokens, so the extension copies
+  // the player's own request. If the player hasn't made one yet (captions off, or loaded before the
+  // extension was there), switch captions on for a moment: the player asks within about 0.2 s,
+  // then they go back to how they were.
+  const priming = new Map(); // video id -> promise, so a new video never gets the previous one's tokens
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  function primeYt(vid) {
+    if (priming.has(vid)) return priming.get(vid);
+    const p0 = (async () => {
+      const p = document.getElementById('movie_player');
+      if (!p || typeof p.toggleSubtitles !== 'function' || typeof p.isSubtitlesOn !== 'function') return null;
+      const was = p.isSubtitlesOn();
+      p.toggleSubtitles();
+      if (was) { await sleep(300); p.toggleSubtitles(); } // off and on again makes the player ask again
+      for (let i = 0; i < 40 && !templateFor(vid); i++) await sleep(100);
+      if (p.isSubtitlesOn() !== was) p.toggleSubtitles();
+      return templateFor(vid);
+    })().finally(() => { priming.delete(vid); });
+    priming.set(vid, p0);
+    return p0;
+  }
+
   async function loadYt(t) {
     const vid = t.id.split(':')[1];
-    const tpl = templateFor(vid);
+    if (!templateFor(vid)) await primeYt(vid);
+    const tpl = templateFor(vid); // checked again: only ever this video's own request
     if (!tpl) throw new Error('Turn on YouTube captions (CC) once for this video.');
     const from = new URL(tpl);
     const u = new URL(t.baseUrl, location.href);

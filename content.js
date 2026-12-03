@@ -539,32 +539,49 @@
   // ------------------------------------------------------------------ audio clips
   // The recorder stamps the tab's sound with wall-clock time. To cut out one subtitle line we need the
   // wall-clock moment its start and end were playing, so keep a log of stretches of steady playback.
-  const wallNow = () => performance.timeOrigin + performance.now();
-  const timeline = []; // { video, rate, vt0, vt1, w1, offSum, n }: wall = offset + vt * 1000 / rate
-  let seg = null;
+  // Date.now() is the clock both this page and the recorder share: each document's own
+  // performance.timeOrigin drifts apart from the others' after the Mac sleeps.
+  const wallNow = () => Date.now();
+  const timeline = []; // { video, src, rate, vt0, vt1, w1, offSum, n }: wall = offset + vt * 1000 / rate
+  const curSeg = new WeakMap(); // video -> the stretch it is playing now
+  // A video element can play something else at the same times (a YouTube ad, the next video):
+  // every new source starts a new period, and only stretches of the current one count.
+  const period = new WeakMap();
+  const periodOf = v => `${period.get(v) || 0}|${currentKey() || ''}`;
+  for (const ev of ['loadstart', 'emptied']) {
+    document.addEventListener(ev, e => {
+      if (!(e.target instanceof HTMLVideoElement)) return;
+      period.set(e.target, (period.get(e.target) || 0) + 1);
+      curSeg.delete(e.target);
+    }, true);
+  }
 
   function sample(v) {
     if (!v) return;
-    if (v.paused || v.seeking || v.ended) { seg = null; return; }
+    if (v.paused || v.seeking || v.ended) { curSeg.delete(v); return; }
     const w = wallNow(), vt = v.currentTime, rate = v.playbackRate || 1;
     const off = w - (vt * 1000) / rate;
-    if (seg && seg.video === v && seg.rate === rate && vt >= seg.vt1 && Math.abs(off - seg.offSum / seg.n) < 250) {
+    const src = periodOf(v);
+    const seg = curSeg.get(v);
+    if (seg && seg.src === src && seg.rate === rate && vt >= seg.vt1 && Math.abs(off - seg.offSum / seg.n) < 250) {
       seg.vt1 = vt; seg.w1 = w; seg.offSum += off; seg.n++;
       return;
     }
-    seg = { video: v, rate, vt0: vt, vt1: vt, w1: w, offSum: off, n: 1 };
-    timeline.push(seg);
+    const g = { video: v, src, rate, vt0: vt, vt1: vt, w1: w, offSum: off, n: 1 };
+    curSeg.set(v, g);
+    timeline.push(g);
     while (timeline.length > 300 || (timeline.length > 1 && w - timeline[0].w1 > 180000)) timeline.shift();
   }
   for (const ev of ['timeupdate', 'playing', 'pause', 'seeking', 'seeked', 'ratechange', 'waiting']) {
     document.addEventListener(ev, e => { if (e.target instanceof HTMLVideoElement) sample(e.target); }, true);
   }
 
-  // The latest stretch of steady playback that covers the video time span [s, e].
+  // The latest stretch of steady playback of the current source that covers the video time span [s, e].
   function segmentFor(v, s, e) {
+    const src = periodOf(v);
     for (let i = timeline.length - 1; i >= 0; i--) {
       const g = timeline[i];
-      if (g.video === v && g.vt0 <= e && g.vt1 >= e) return g.vt0 < s + 0.5 * (e - s) ? g : null;
+      if (g.video === v && g.src === src && g.vt0 <= e && g.vt1 >= e) return g.vt0 < s + 0.5 * (e - s) ? g : null;
     }
     return null;
   }
@@ -692,7 +709,7 @@
       .filter(x => x.text);
   }
 
-  async function sendCut(g, item, sels) {
+  async function sendCut(g, item, sels, noAnki) {
     const padB = settings.clipPadBefore / 1000, padA = settings.clipPadAfter / 1000;
     const off = g.offSum / g.n + settings.clipShift;
     const s = Math.max(item.start - padB, g.vt0), e = Math.min(item.end + padA, g.vt1);
@@ -707,7 +724,8 @@
       lang: sels[0].track.lang,
       title: videoTitle(),
       site: SITE,
-      url: location.href
+      url: location.href,
+      noAnki: !!noAnki
     };
     try { return (await chrome.runtime.sendMessage({ type: 'clip', clip })) || { error: 'no answer from the extension' }; } catch (err) { return { error: String((err && err.message) || err) }; }
   }
@@ -725,8 +743,13 @@
     const sels = chooseTracks(availableTracks(v));
     if (!sels.length) return { error: 'Pick a subtitle language in the extension menu first.' };
     if (!items.length) return { error: 'Nothing to save.' };
-    const padB = settings.clipPadBefore / 1000, padA = settings.clipPadAfter / 1000;
-    const s = Math.min(...items.map(i => i.start)) - padB, e = Math.max(...items.map(i => i.end)) + padA;
+    // The span to record, padded but kept inside the video (else its first and last lines could never be covered).
+    const span = list => {
+      const padB = settings.clipPadBefore / 1000, padA = settings.clipPadAfter / 1000;
+      const end = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Infinity;
+      return [Math.max(0, Math.min(...list.map(i => i.start)) - padB), Math.min(end, Math.max(...list.map(i => i.end)) + padA)];
+    };
+    const [s, e] = span(items);
     if (e - s > 100) return { error: 'That is more than 100 seconds of video. Pick fewer lines.' };
     const label = items.length === 1 ? short(items[0].text) : `${items.length} lines`;
 
@@ -737,34 +760,41 @@
       let g = covered(v, s, e);
       // The lines are playing right now: wait for them to finish.
       if (!g && !v.paused && v.currentTime >= s - 0.2 && v.currentTime < e) {
-        const segNow = timeline[timeline.length - 1];
-        if (segNow && segNow.video === v && segNow.vt0 <= s + 0.05) {
+        const segNow = curSeg.get(v);
+        if (segNow && segNow.src === periodOf(v) && segNow.vt0 <= s + 0.05) {
           toast('⏺ Saving when the line ends…\n' + label, 8000);
           await playUntil(v, e, ((e - v.currentTime) / (v.playbackRate || 1)) * 1000 + 5000);
           g = covered(v, s, e);
         }
       }
-      let results = null;
+      // One result per item, in order. Items whose sound is not in the recording yet are replayed;
+      // the others are kept as they are, so nothing is stored twice.
+      const results = items.map(() => null);
       if (g) {
-        results = [];
-        for (const it of items) results.push(await sendCut(g, it, sels));
-        if (results.some(r => r.error === 'tooEarly')) { g = null; results = null; }
+        for (let i = 0; i < items.length; i++) {
+          const r = await sendCut(g, items[i], sels, opts.noAnki);
+          if (r.error !== 'tooEarly') results[i] = r;
+        }
       }
-      if (!g && opts.replay !== false) {
+      const need = items.map((_, i) => i).filter(i => !results[i]);
+      if (need.length && opts.replay !== false) {
+        const [rs, re] = span(need.map(i => items[i]));
         back = { t: v.currentTime, paused: v.paused };
-        toast('⏪ Replaying to record…\n' + label, ((e - s) + 4) * 1000);
-        await seekTo(v, Math.max(0, s - 0.5));
-        const ok = await playUntil(v, e, ((e - s) / (v.playbackRate || 1)) * 1000 + 15000);
-        g = ok ? covered(v, s, e) : null;
+        toast('⏪ Replaying to record…\n' + label, ((re - rs) + 4) * 1000);
+        await seekTo(v, Math.max(0, rs - 0.5));
+        const ok = await playUntil(v, re, ((re - rs) / (v.playbackRate || 1)) * 1000 + 15000);
+        const g2 = ok ? covered(v, rs, re) : null;
         await seekTo(v, back.t).catch(() => {});
         if (back.paused) await control('pause');
         back = null;
-        if (!ok) return { error: 'Replay stopped before the end, so nothing was saved.' };
-        if (!g) return { error: 'The video stalled while replaying. Try again.' };
-        results = [];
-        for (const it of items) results.push(await sendCut(g, it, sels));
+        const why = !ok ? 'Replay stopped before the end, so nothing was saved.' : !g2 ? 'The video stalled while replaying. Try again.' : null;
+        if (why && need.length === items.length) return { error: why };
+        for (const i of need) results[i] = g2 ? await sendCut(g2, items[i], sels, opts.noAnki) : { error: why };
+      } else if (need.length === items.length) {
+        return { error: 'The line has to play through without pausing or skipping. Play it again, then save.' };
+      } else {
+        for (const i of need) results[i] = { error: 'tooEarly' };
       }
-      if (!results) return { error: 'The line has to play through without pausing or skipping. Play it again, then save.' };
       const good = results.filter(r => r.ok);
       const bad = results.find(r => !r.ok);
       let msg = good.length === 1 && items.length === 1
@@ -845,7 +875,7 @@
     let p;
     if (msg.type === 'lines') p = Promise.resolve(linesInfo());
     else if (msg.type === 'now') { const v = getVideo(); p = Promise.resolve({ time: v.currentTime, paused: v.paused, key: currentKey() || location.href, saving }); }
-    else if (msg.type === 'saveItems') p = saveItems(msg.items || []);
+    else if (msg.type === 'saveItems') p = saveItems(msg.items || [], { noAnki: !!msg.noAnki });
     else if (msg.type === 'preview') p = preview(msg.start, msg.end);
     else if (msg.type === 'jump') p = seekTo(getVideo(), Math.max(0, msg.time)).then(() => control('play')).then(() => ({ ok: true }));
     else return;

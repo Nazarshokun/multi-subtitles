@@ -62,11 +62,13 @@ function badge(tabId, on) {
 async function startRecording(tabId, streamId) {
   const st = await recStatus();
   if (st.tabId === tabId) return { ok: true, already: true };
-  if (st.tabId != null) { await toOffscreen({ type: 'stop' }); badge(st.tabId, false); }
+  // Start the new capture first: if this tab can't be recorded (a chrome:// page, say), the
+  // recording of the other tab keeps going. The recorder drops the old one once the new one runs.
   if (!streamId) streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
   await ensureOffscreen();
   const r = await toOffscreen({ type: 'start', streamId, tabId });
   if (!r || r.error) throw new Error((r && r.error) || 'The recorder did not start.');
+  if (st.tabId != null) badge(st.tabId, false);
   badge(tabId, true);
   const { bridgeOn } = await chrome.storage.sync.get({ bridgeOn: false });
   toOffscreen({ type: 'bridge', on: bridgeOn }).catch(() => {});
@@ -98,7 +100,7 @@ async function saveClip(clip, sender) {
   const r = await toOffscreen({ type: 'cut', clip });
   if (!r || !r.ok) return r || { error: 'The recorder did not answer.' };
   const s = await chrome.storage.sync.get(MS_CLIP_DEFAULTS);
-  if (s.ankiAuto) {
+  if (s.ankiAuto && !clip.noAnki) {
     try { await sendToAnki(r.id, s); r.anki = 'ok'; } catch (e) { r.anki = String((e && e.message) || e); }
   }
   return r;
@@ -150,7 +152,7 @@ async function bridgeJob(job) {
     const now = await ask({ type: 'now' });
     if (!now || now.error) return { error: (now && now.error) || 'The page did not answer.' };
     if (job.key && now.key !== job.key) return { error: 'A different video is playing now than the one the phrases were picked from.' };
-    const r = await ask({ type: 'saveItems', items: job.items || [] });
+    const r = await ask({ type: 'saveItems', items: job.items || [], noAnki: !job.anki });
     if (!r || r.error) return r || { error: 'The page did not answer.' };
     const s = await chrome.storage.sync.get(MS_CLIP_DEFAULTS);
     if (job.anki) {

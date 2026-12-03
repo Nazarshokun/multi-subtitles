@@ -19,6 +19,7 @@ Only the Python standard library is used. Nothing listens once the command finis
 """
 import argparse
 import json
+import secrets
 import sys
 import threading
 import time
@@ -36,10 +37,13 @@ class Bridge:
         self.next_id = 1
         self.last_poll = 0.0
         self.taken = set()  # ids the extension has picked up (it doesn't poll while it works on one)
+        # Goes out with every job and must come back with its result: a late answer from an earlier
+        # run (whose ids also start at 1) or from anything else is ignored.
+        self.token = secrets.token_urlsafe(16)
 
     def submit(self, job):
         with self.lock:
-            job = dict(job, id=self.next_id)
+            job = dict(job, id=self.next_id, token=self.token)
             self.next_id += 1
             self.pending.append(job)
             self.lock.notify_all()
@@ -57,10 +61,14 @@ class Bridge:
             self.taken.add(job['id'])
             return job
 
-    def finish(self, job_id, result):
+    def finish(self, job_id, token, result):
         with self.lock:
+            if token != self.token or job_id not in self.taken or job_id in self.results:
+                return False
+            self.taken.discard(job_id)
             self.results[job_id] = result
             self.lock.notify_all()
+            return True
 
     def wait_result(self, job_id, timeout, label):
         start = time.time()
@@ -83,34 +91,54 @@ def serve(bridge):
         def log_message(self, *a):
             pass
 
+        # CORS headers go only to the extension's own origin: a web page can neither read answers
+        # nor send the x-multisub header.
         def _send(self, code, body=None):
             data = b'' if body is None else json.dumps(body).encode()
             self.send_response(code)
             self.send_header('Content-Type', 'application/json')
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.send_header('Access-Control-Allow-Headers', 'content-type')
-            self.send_header('Access-Control-Allow-Private-Network', 'true')
+            origin = self.headers.get('Origin') or ''
+            if origin.startswith('chrome-extension://'):  # only ever the extension, never '*'
+                self.send_header('Access-Control-Allow-Origin', origin)
+                self.send_header('Access-Control-Allow-Headers', 'content-type, x-multisub')
+                self.send_header('Access-Control-Allow-Private-Network', 'true')
             self.send_header('Content-Length', str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
+        def _from_extension(self):
+            # Host: a web page whose name was pointed at 127.0.0.1 (DNS rebinding) still sends its own
+            # name here, so only requests addressed to this computer by number or 'localhost' count.
+            host = (self.headers.get('Host') or '').lower()
+            if host not in (f'127.0.0.1:{PORT}', f'localhost:{PORT}'):
+                return False
+            origin = self.headers.get('Origin')
+            return self.headers.get('x-multisub') == '1' and (not origin or origin.startswith('chrome-extension://'))
+
         def do_OPTIONS(self):
-            self._send(204)
+            # Chrome may check first before the extension's request; web pages get no.
+            ok = (self.headers.get('Origin') or '').startswith('chrome-extension://')
+            self._send(204 if ok else 403, None if ok else {'error': 'forbidden'})
 
         def do_GET(self):
+            if not self._from_extension():
+                return self._send(403, {'error': 'forbidden'})
             if self.path.startswith('/ext/poll'):
                 job = bridge.take(wait=20)
                 return self._send(200, job) if job else self._send(204)
             self._send(404, {'error': 'not found'})
 
         def do_POST(self):
+            if not self._from_extension():
+                return self._send(403, {'error': 'forbidden'})
             if self.path.startswith('/ext/result'):
-                n = int(self.headers.get('Content-Length') or 0)
+                n = min(int(self.headers.get('Content-Length') or 0), 50_000_000)
                 try:
                     msg = json.loads(self.rfile.read(n) or b'{}')
                 except ValueError:
                     return self._send(400, {'error': 'bad json'})
-                bridge.finish(msg.get('id'), msg.get('result'))
+                if not isinstance(msg, dict) or not bridge.finish(msg.get('id'), msg.get('token'), msg.get('result')):
+                    return self._send(409, {'error': 'unknown job'})
                 return self._send(200, {'ok': True})
             self._send(404, {'error': 'not found'})
 
@@ -157,13 +185,15 @@ def groups(items):
 def cmd_save(bridge, args):
     with open(args.picks, encoding='utf-8') as f:
         picks = json.load(f)
-    items = []
+    items, skipped = [], []
     for it in picks.get('items') or []:
         try:
             start, end = float(it['start']), float(it['end'])
         except (KeyError, TypeError, ValueError):
+            skipped.append({'text': str(it.get('text', ''))[:40] if isinstance(it, dict) else str(it)[:40], 'error': 'no usable start/end'})
             continue
         if end <= start or end - start > 20:
+            skipped.append({'text': str(it.get('text', ''))[:40], 'error': 'longer than 20 s or ends before it starts'})
             continue
         items.append({'start': start, 'end': end, 'text': str(it.get('text', '')), 'note': str(it.get('note', ''))})
     if not items:
@@ -178,7 +208,7 @@ def cmd_save(bridge, args):
                  ' Fix that and run again, or add --no-anki to save the clips only.')
         print(f"[bridge] Anki is ready at {r.get('url')} (deck “{r.get('deck')}”).", file=sys.stderr, flush=True)
     gs = groups(items)
-    saved, failed = 0, []
+    saved, failed = 0, list(skipped)
     for k, g in enumerate(gs, 1):
         print(f'[bridge] part {k} of {len(gs)}: recording {len(g)} phrase(s)…', file=sys.stderr, flush=True)
         job = bridge.submit({'type': 'save', 'key': picks.get('key'), 'items': g, 'anki': not args.no_anki})
@@ -204,7 +234,7 @@ def cmd_save(bridge, args):
             merged.setdefault(f['anki'], []).append(f['text'])
     failed = [f for f in failed if 'anki' not in f] + [
         {'anki': err, 'clips': len(texts), 'first': texts[0]} for err, texts in merged.items()]
-    print(json.dumps({'saved': saved, 'of': len(items), 'problems': failed}, ensure_ascii=False))
+    print(json.dumps({'saved': saved, 'of': len(items) + len(skipped), 'problems': failed}, ensure_ascii=False))
     if not saved:
         sys.exit(1)
 

@@ -75,8 +75,15 @@ If the line didn't play through without pausing or skipping, the video jumps bac
 On the clips page you can:
 
 - **Play all**, with repeats, a pause between clips, shuffle and loop. Space starts and stops. **Hide text** blurs the words until you click them, for listening practice.
-- **✎ Dictation**: each clip plays, you type what you heard and press Enter. Every word is marked right, nearly right (accent, apostrophe or a small slip) or missed, with the translation and note below. ⌥P plays again, ⌥L plays at 0.75×, **Hint** shows the first letter of each word. At the end you see the hardest clips and can practise them again. Your best score shows on each clip.
-- **🎙 Shadowing**: press Enter, hear the clip, then after the beep say it the same way. You see both sound shapes on one time scale and hear the original and then yourself; the page says whether you were much slower or faster. Needs the microphone (Chrome asks once); recordings stay in the page and are not saved.
+- **✎ Dictation**: each clip plays, you type what you heard and press Enter. Every word is marked right, nearly right (accent, apostrophe or a small slip) or missed, with the full sentence, translation and note below.
+  - **Only the gaps** (easier): the sentence is shown with about a third of the words missing, and you type only those (Enter moves to the next gap).
+  - **Show the translation** while you listen, **Ignore accents** (a missing accent or apostrophe counts as right), **Weakest first** (never-done clips, then your lowest scores), **Play on start** off / once / twice. These stay as you set them.
+  - Play at 1×, 0.75× (⌥L) or 0.5×, or **click the wave** to replay from any point.
+  - **💡 Hint** (⌥H): the first press shows the first letter of each word, each further press gives the next word you don't have yet. Hints are counted; in gap mode a word given by a hint scores nothing.
+  - Buttons for the accented letters of the language you practise (taken from your clips).
+  - After checking: **↻ Try again** (⌥R) on the same clip, or Next (Enter). The score line also says how many times you listened and how many hints you used.
+  - At the end: your average, the words you missed most, and the hardest clips with a ▶ button and **Practise these again**. Your best score shows on each clip.
+- **🎙 Shadowing**: press Enter, hear the clip, then after the beep say it the same way. You see both sound shapes on one time scale and hear the original and then yourself; the page says whether you were much slower or faster. Needs the microphone (Chrome asks once); recordings stay in the page and are not saved. Choose the microphone at the top; its level bar should move when you speak. If it stays flat (for example the MacBook lid is closed, which turns its microphone off), the page says so while you are still recording.
 - Both use the clips shown (pick a video or search first), in order or shuffled.
 - **→ Anki** adds a clip as a card: the front plays the line, the back shows the sentence and translation. **Send new ones to Anki** does every clip shown.
 - **Save to Downloads** puts the sound files and `clips.tsv` (audio, sentence, translation, source) in `Downloads/Multi Subtitles clips`.

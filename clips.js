@@ -20,6 +20,8 @@ const clock = t => {
   t = Math.floor(t || 0);
   return `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
 };
+const sendingAnki = new Set(); // clip ids on their way to Anki: never send one twice at once
+let sendingAll = false;
 const urlOf = c => {
   if (!urls.has(c.id)) urls.set(c.id, URL.createObjectURL(c.audio));
   return urls.get(c.id);
@@ -82,7 +84,7 @@ function render() {
   }
   $('empty').hidden = clips.length > 0;
   $('count').textContent = clips.length ? `${items.length === clips.length ? '' : items.length + ' of '}${clips.length} clips` : '';
-  for (const id of ['playAll', 'dictation', 'shadowing', 'ankiAll', 'dlAll', 'delAll']) $(id).disabled = !items.length;
+  for (const id of ['playAll', 'dictation', 'shadowing', 'ankiAll', 'dlAll', 'delAll']) $(id).disabled = !items.length || (id === 'ankiAll' && sendingAll);
   document.body.classList.toggle('hide', $('hideText').checked);
   markPlaying();
 }
@@ -229,7 +231,7 @@ function editorFor(c) {
   const cancel = el('button', '', 'Cancel');
   cancel.onclick = () => closeEditor();
   save.append(ok, cancel);
-  if (c.audioOriginal) {
+  if (c.audioOriginal && !ed.restored) {
     const orig = el('button', 'link', 'Restore the original sound');
     orig.onclick = () => restoreOriginal(c);
     save.append(orig);
@@ -340,6 +342,7 @@ async function saveEdit(c) {
   stopSelection();
   const i0 = Math.round(ed.a * ed.rate), i1 = Math.round(ed.b * ed.rate);
   const trimmed = i0 > 0 || i1 < ed.x.length;
+  const restored = !!ed.restored && !!c.audioOriginal;
   const changes = {
     text: ed.text.trim(),
     translations: ed.tr.trim() ? [{ lang: ((c.translations || [])[0] || {}).lang || '', text: ed.tr.trim() }] : []
@@ -349,11 +352,15 @@ async function saveEdit(c) {
     changes.audio = msWav(y, ed.rate);
     changes.duration = y.length / ed.rate;
     if (!c.audioOriginal) changes.audioOriginal = c.audio;
+  } else if (restored) {
+    changes.audio = c.audioOriginal;
+    changes.audioOriginal = null;
+    changes.duration = ed.x.length / ed.rate;
   }
   const clip = await MSClips.update(c.id, changes);
   Object.assign(c, clip);
   if (urls.has(c.id)) { URL.revokeObjectURL(urls.get(c.id)); urls.delete(c.id); }
-  let note = trimmed ? `Trimmed to ${c.duration.toFixed(2)} s.` : 'Text saved.';
+  let note = trimmed ? `Trimmed to ${c.duration.toFixed(2)} s.` : restored ? 'The original sound is back.' : 'Text saved.';
   if (c.anki) {
     try { await MSAnki.updateClip(c, settings); note += ' The Anki card was updated too.'; } catch (e) { note += ' Anki not updated: ' + ((e && e.message) || e); }
   }
@@ -362,14 +369,14 @@ async function saveEdit(c) {
   $('bulkMsg').textContent = note;
 }
 
+// Loads the untrimmed sound into the editor only: nothing changes until Save, Cancel keeps the trim,
+// and your text edits stay.
 async function restoreOriginal(c) {
   stopSelection();
+  if (!ed || ed.id !== c.id) return;
   const { x, rate } = msReadWav(await c.audioOriginal.arrayBuffer());
-  const clip = await MSClips.update(c.id, { audio: c.audioOriginal, audioOriginal: null, duration: x.length / rate });
-  Object.assign(c, clip);
-  if (urls.has(c.id)) { URL.revokeObjectURL(urls.get(c.id)); urls.delete(c.id); }
-  await openEditor(c);
-  ed.msg = 'The original sound is back. Save to keep it' + (c.anki ? ' (and update Anki).' : '.');
+  Object.assign(ed, { x, rate, a: 0, b: x.length / rate, restored: true });
+  ed.msg = 'This is the original sound. Save to keep it' + (c.anki ? ' (and update Anki)' : '') + ', or Cancel to keep the trimmed one.';
   render();
 }
 
@@ -377,6 +384,8 @@ window.addEventListener('resize', () => { if (ed && ed.draw) ed.draw(); });
 
 // ------------------------------------------------------------------ Anki
 async function sendOne(c, btn) {
+  if (c.anki || sendingAnki.has(c.id)) return;
+  sendingAnki.add(c.id);
   btn.disabled = true;
   btn.textContent = '…';
   try {
@@ -390,28 +399,40 @@ async function sendOne(c, btn) {
     $('ankiMsg').textContent = (e && e.message) || String(e);
     $('ankiMsg').scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
+  sendingAnki.delete(c.id);
   btn.disabled = false;
 }
 
 $('ankiAll').onclick = async () => {
-  const todo = shown().filter(c => !c.anki);
+  if (sendingAll) return;
+  const todo = shown().filter(c => !c.anki && !sendingAnki.has(c.id));
   const msg = $('bulkMsg');
   if (!todo.length) { msg.textContent = 'All of these are already in Anki.'; return; }
-  let done = 0;
+  sendingAll = true;
+  $('ankiAll').disabled = true;
+  let done = 0, stopped = null;
   for (const c of todo) {
+    if (c.anki || sendingAnki.has(c.id)) continue;
     msg.textContent = `Sending ${done + 1} of ${todo.length} to Anki…`;
+    sendingAnki.add(c.id);
     try {
       c.anki = await MSAnki.addClip(c, settings);
-      if (done === 0) { const u = await MSAnki.check(settings); if (u !== settings.ankiUrl) { settings.ankiUrl = u; $('ankiUrl').value = u; } }
-      await MSClips.update(c.id, { anki: c.anki });
+      await MSClips.update(c.id, { anki: c.anki }); // at once, so a later error can't lead to a second copy
       done++;
+      if (done === 1) {
+        // Show the address that worked (it may have been found on another port).
+        try { const u = await MSAnki.check(settings); if (u !== settings.ankiUrl) { settings.ankiUrl = u; $('ankiUrl').value = u; } } catch (e) { /* the send itself worked */ }
+      }
     } catch (e) {
-      msg.textContent = `Sent ${done} of ${todo.length}. Stopped: ${(e && e.message) || e}`;
-      render();
-      return;
+      stopped = (e && e.message) || String(e);
+    } finally {
+      sendingAnki.delete(c.id);
     }
+    if (stopped) break;
   }
-  msg.textContent = `Sent ${done} clips to the “${settings.ankiDeck}” deck.`;
+  sendingAll = false;
+  $('ankiAll').disabled = false;
+  msg.textContent = stopped ? `Sent ${done} of ${todo.length}. Stopped: ${stopped}` : `Sent ${done} clips to the “${settings.ankiDeck}” deck.`;
   render();
 };
 
@@ -449,20 +470,25 @@ async function download(list) {
 }
 $('dlAll').onclick = () => download(shown()).catch(e => { $('bulkMsg').textContent = 'Could not save: ' + ((e && e.message) || e); });
 
+// The first click remembers exactly which clips it asked about; the second deletes those, even if
+// the filter changed in between.
+let delArm = null; // { ids, timer }
 $('delAll').onclick = async () => {
-  const list = shown();
   const btn = $('delAll');
-  if (!btn.dataset.armed) {
-    btn.dataset.armed = '1';
-    btn.textContent = `Click again to delete ${list.length}`;
-    setTimeout(() => { delete btn.dataset.armed; btn.textContent = 'Delete…'; }, 4000);
+  if (!delArm) {
+    const ids = shown().map(c => c.id);
+    if (!ids.length) return;
+    btn.textContent = `Click again to delete ${ids.length}`;
+    delArm = { ids, timer: setTimeout(() => { delArm = null; btn.textContent = 'Delete…'; }, 4000) };
     return;
   }
-  delete btn.dataset.armed;
+  const { ids, timer } = delArm;
+  clearTimeout(timer);
+  delArm = null;
   btn.textContent = 'Delete…';
   stopPlaying();
-  for (const c of list) await MSClips.remove(c.id);
-  $('bulkMsg').textContent = `Deleted ${list.length} clips.`;
+  for (const id of ids) await MSClips.remove(id);
+  $('bulkMsg').textContent = `Deleted ${ids.length} clips.`;
   await load();
 };
 

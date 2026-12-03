@@ -22,9 +22,10 @@ const fmt = t => {
 const fmtExact = t => fmt(t) + '.' + Math.floor(((t % 1) + 1) % 1 * 10);
 const key10 = t => Math.round(t * 10);
 
-async function ask(msg) {
-  if (tabId == null) return null;
-  try { return await chrome.tabs.sendMessage(tabId, msg); } catch (e) { return null; }
+// `tid`: a fixed tab, for work that must stay with the tab it started in when you switch tabs.
+async function ask(msg, tid = tabId) {
+  if (tid == null) return null;
+  try { return await chrome.tabs.sendMessage(tid, msg); } catch (e) { return null; }
 }
 
 function setMsg(text) { $('msg').textContent = text || ''; }
@@ -42,7 +43,14 @@ async function loadLines() {
   const r = await ask({ type: 'lines' });
   const keyChanged = !info || !r || r.key !== info.key;
   info = r;
-  if (keyChanged) { picked = new Set(); anchor = -1; nudge = { s: 0, e: 0 }; nowIdx = -1; }
+  if (keyChanged) {
+    picked = new Set(); anchor = -1; nudge = { s: 0, e: 0 }; nowIdx = -1;
+    // Claude's picks stay, but only count (and are highlighted) on their own video.
+    if (agPicks.length) {
+      if (picksHere()) for (const p of agPicks) if (p.on) for (let i = p.first; i <= p.last; i++) picked.add(i);
+      renderPicks();
+    }
+  }
   await loadSaved();
   renderLines();
   renderBar();
@@ -135,6 +143,7 @@ function selectedItems(each) {
 }
 
 function renderBar() {
+  if (!info || !info.lines) { $('bar').hidden = true; return; }
   const idx = order();
   const n = idx.length;
   $('bar').hidden = n === 0;
@@ -197,7 +206,8 @@ for (const b of document.querySelectorAll('.nudges button')) {
 }
 
 document.addEventListener('keydown', e => {
-  if (e.target.matches('input') || !info || !info.lines) return;
+  // Keys on buttons, menus and fields do their own thing (Enter presses the button, arrows change the menu).
+  if (e.target.closest('input, button, select, textarea, a, [contenteditable]') || !info || !info.lines) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
     const d = e.key === 'ArrowDown' ? 1 : -1;
@@ -271,17 +281,20 @@ async function runSave(items, setText) {
   }
   busy = true;
   renderBar();
+  const tid = tabId; // every part goes to this tab, even if you switch tabs meanwhile
   const gs = groups(items);
   const ids = [];
   let last = null, failed = null;
   for (let k = 0; k < gs.length; k++) {
     const part = gs.length > 1 ? ` (part ${k + 1} of ${gs.length})` : '';
     setText(`Saving ${items.length > 1 ? items.length + ' clips' : ''}${part}…\nThe video may jump back to record, then returns.`);
-    const r = await ask({ type: 'saveItems', items: gs[k] });
+    const r = await ask({ type: 'saveItems', items: gs[k] }, tid);
     if (!r) { failed = 'No answer from the page. Reload the tab and try again.'; break; }
     if (r.error) { failed = r.error; break; }
-    for (const x of r.results || []) if (x.ok) ids.push(x.id);
+    const ok = (r.results || []).filter(x => x.ok);
+    for (const x of ok) ids.push(x.id);
     last = r;
+    if (!ok.length) { failed = String(r.message || 'nothing was recorded.').replace(/^Not saved:\s*/, ''); break; }
   }
   busy = false;
   if (failed) setText((ids.length ? `Saved ${ids.length} of ${items.length}. ` : '') + 'Not saved: ' + failed);
@@ -299,6 +312,7 @@ $('search').addEventListener('input', renderLines);
 
 // ------------------------------------------------------------------ Auto-pick (Claude chooses the phrases)
 let agPicks = [];     // [{ first, last, why, note, on }]
+let agFor = null;     // { tabId, key }: the video the picks belong to
 let agAbort = null;
 const agMsg = t => { $('agMsg').textContent = t || ''; };
 
@@ -319,6 +333,10 @@ $('agentBtn').onclick = () => {
 };
 
 function pickText(p) { return info.lines.slice(p.first, p.last + 1).map(l => l.text).join('\n'); }
+// The picks belong to one video in one tab.
+// Line numbers only match while the panel shows the same lines Claude read.
+const linesSig = ls => `${ls.length}:${ls.length ? ls[0].start + ':' + ls[ls.length - 1].end : ''}`;
+const picksHere = () => !!(agFor && info && info.lines && tabId === agFor.tabId && info.key === agFor.key && linesSig(info.lines) === agFor.sig);
 
 function renderPicks() {
   const list = $('agList');
@@ -331,12 +349,12 @@ function renderPicks() {
     cb.onchange = () => { p.on = cb.checked; syncPicked(); };
     const t = document.createElement('span');
     t.className = 't';
-    t.textContent = fmt(info.lines[p.first].start);
+    t.textContent = fmt(p.start);
     t.title = 'Show this line in the list';
     const b = document.createElement('div');
     const x = document.createElement('div');
     x.className = 'x';
-    x.textContent = pickText(p);
+    x.textContent = p.text;
     x.title = 'Show this line in the list';
     const why = document.createElement('div');
     why.className = 'why';
@@ -357,13 +375,14 @@ function renderPicks() {
   const n = agPicks.filter(p => p.on).length;
   $('agActs').hidden = !agPicks.length;
   $('agSave').textContent = `Save ${n} picked clip${n === 1 ? '' : 's'}`;
-  $('agSave').disabled = !n || busy;
+  $('agSave').disabled = !n || busy || !picksHere();
+  $('agSave').title = picksHere() ? '' : `These picks are for “${agFor && agFor.title}”. Go back to that video to save them.`;
 }
 
 // Highlight the picked lines in the main list too.
 function syncPicked() {
   picked = new Set();
-  for (const p of agPicks) if (p.on) for (let i = p.first; i <= p.last; i++) picked.add(i);
+  if (picksHere()) for (const p of agPicks) if (p.on) for (let i = p.first; i <= p.last; i++) picked.add(i);
   anchor = -1;
   markRows();
   renderBar();
@@ -378,6 +397,10 @@ $('agGo').onclick = async () => {
     agMsg('Auto-pick needs your Anthropic API key. Open the clips page (menu → Clips…) and paste it under “Claude (Auto-pick)”.');
     return;
   }
+  // Claude's line numbers refer to exactly these lines: keep them, since the panel refreshes `info`
+  // while Claude works (and the lines can change, e.g. when the subtitle language is switched).
+  const lines = info.lines;
+  const askedFor = { tabId, key: info.key, title: info.title, sig: linesSig(lines) };
   agAbort = new AbortController();
   $('agGo').disabled = true;
   $('agCancel').hidden = false;
@@ -386,7 +409,7 @@ $('agGo').onclick = async () => {
   agMsg(`Claude is reading ${info.lines.length} lines and choosing phrases… (usually under a minute)`);
   const r = await window.MSAgent.autoPick({
     apiKey: anthropicKey,
-    lines: info.lines,
+    lines,
     langs: info.langs || [],
     level: $('agLevel').value,
     count: Number($('agCount').value),
@@ -398,7 +421,14 @@ $('agGo').onclick = async () => {
   $('agGo').disabled = false;
   $('agCancel').hidden = true;
   if (r.error) { agMsg(r.error); return; }
-  agPicks = r.picks.map(p => ({ ...p, on: true }));
+  if (tabId !== askedFor.tabId || !info || !info.lines || info.key !== askedFor.key) {
+    agMsg('The video or tab changed while Claude was choosing, so its picks were dropped. Go back to that video and run Auto-pick again.');
+    return;
+  }
+  agFor = askedFor;
+  const textOf = p => lines.slice(p.first, p.last + 1).map(l => l.text).join('\n');
+  agPicks = r.picks.filter(p => lines[p.first] && lines[p.last])
+    .map(p => ({ ...p, on: true, start: lines[p.first].start, end: lines[p.last].end, text: textOf(p) }));
   agMsg(agPicks.length
     ? `Claude picked ${agPicks.length} phrases. Untick any you don't want, check them with ▶ Preview below, then save.`
     : 'Claude found nothing worth picking. Try another focus or level.');
@@ -407,8 +437,12 @@ $('agGo').onclick = async () => {
 $('agCancel').onclick = () => { if (agAbort) agAbort.abort(); };
 
 $('agSave').onclick = async () => {
+  if (!picksHere()) {
+    agMsg('These picks are for another video. Go back to it, or run Auto-pick again here.');
+    return;
+  }
   const chosen = agPicks.filter(p => p.on);
-  const items = chosen.map(p => ({ start: info.lines[p.first].start, end: info.lines[p.last].end, text: pickText(p), note: p.note }));
+  const items = chosen.map(p => ({ start: p.start, end: p.end, text: p.text, note: p.note }));
   $('agSave').disabled = true;
   const ids = await runSave(items, agMsg);
   if (ids.length && $('agAnki').checked) {

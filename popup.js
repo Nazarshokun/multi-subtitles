@@ -135,7 +135,7 @@ function notice() {
   const site = (frames.find(f => f.result.isTop) || frames[0]).result.site;
   const hasSiteTracks = available.some(t => !t.lang.startsWith('file:'));
   if (frames.some(f => f.result.needsTemplate)) {
-    return "YouTube: switch on the CC button once for this video. The extension reuses that request to fetch the other languages.";
+    return "YouTube: if the subtitles don't appear in a few seconds, switch the CC button on once for this video (and reload the tab if that doesn't help).";
   }
   if (site === 'netflix' && !hasSiteTracks) {
     const top = (frames.find(f => f.result.site === 'netflix') || frames[0]).result;

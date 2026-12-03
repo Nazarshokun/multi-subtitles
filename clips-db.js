@@ -63,7 +63,9 @@ var MS_CLIP_DEFAULTS = {
 };
 
 function msClipFileName(clip) {
-  const title = String(clip.title || 'clip').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  // Chrome refuses download names with emoji, zero-width or direction marks, so those go too.
+  const title = String(clip.title || 'clip').replace(/[\\/:*?"<>|\u0000-\u001f\p{Cf}\p{Extended_Pictographic}\uFE0F]+/gu, ' ')
+    .replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 60) || 'clip';
   const t = Math.floor(clip.vtStart || 0);
   const at = `${Math.floor(t / 3600)}h${String(Math.floor(t / 60) % 60).padStart(2, '0')}m${String(t % 60).padStart(2, '0')}s`;
   return `${title} ${at} #${clip.id}.wav`;

@@ -22,14 +22,20 @@ async function bridgeLoop() {
     while (rec && bridgeOn) {
       let job = null;
       try {
-        const r = await fetch(BRIDGE + '/ext/poll', { cache: 'no-store' });
+        // The header marks the request as the extension's: web pages can't send it to the helper
+        // without a CORS preflight, which the helper refuses.
+        const r = await fetch(BRIDGE + '/ext/poll', { cache: 'no-store', headers: { 'x-multisub': '1' } });
         if (r.status === 200) job = await r.json();
       } catch (e) { /* helper not running: check again shortly */ }
       if (!job) { await sleep(2000); continue; }
       let result;
       try { result = await chrome.runtime.sendMessage({ type: 'bridgeJob', job }); } catch (e) { result = { error: String((e && e.message) || e) }; }
       try {
-        await fetch(BRIDGE + '/ext/result', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: job.id, result: result || { error: 'no answer' } }) });
+        await fetch(BRIDGE + '/ext/result', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-multisub': '1' },
+          body: JSON.stringify({ id: job.id, token: job.token, result: result || { error: 'no answer' } })
+        });
       } catch (e) { /* helper went away */ }
     }
   } finally {
@@ -37,14 +43,23 @@ async function bridgeLoop() {
   }
 }
 
+// The old recording is stopped only once the new one is running, so a tab that can't be
+// captured doesn't cost the recording you already have.
 async function start(streamId, tabId) {
-  if (rec) stop();
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },
     video: false
   });
-  const ctx = new AudioContext({ latencyHint: 'interactive' });
-  await ctx.audioWorklet.addModule('recorder-worklet.js');
+  let ctx = null;
+  try {
+    ctx = new AudioContext({ latencyHint: 'interactive' });
+    await ctx.audioWorklet.addModule('recorder-worklet.js');
+  } catch (e) {
+    // Give the tab back: a capture left open mutes it and blocks every later attempt.
+    for (const t of stream.getTracks()) t.stop();
+    if (ctx) ctx.close().catch(() => {});
+    throw e;
+  }
   const src = ctx.createMediaStreamSource(stream);
   src.connect(ctx.destination); // capturing mutes the tab; play it on so you still hear the video
   const node = new AudioWorkletNode(ctx, 'multisub-tap', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
@@ -66,15 +81,16 @@ async function start(streamId, tabId) {
       chrome.runtime.sendMessage({ type: 'recEnded', tabId }).catch(() => {});
     });
   }
+  const prev = rec;
   rec = r;
+  if (prev) stop(prev);
   if (bridgeOn) bridgeLoop();
   return { ok: true };
 }
 
-function stop() {
-  if (!rec) return;
-  const r = rec;
-  rec = null;
+function stop(r = rec) {
+  if (!r) return;
+  if (rec === r) rec = null;
   for (const t of r.stream.getTracks()) t.stop();
   r.node.port.onmessage = null;
   r.ctx.close().catch(() => {});
@@ -83,7 +99,8 @@ function stop() {
 // Frame number (in the recorder's audio clock) of the sound that reached the recorder at wall time w (ms).
 function frameAtWall(r, w) {
   const ts = r.ctx.getOutputTimestamp();
-  const wallNow = performance.timeOrigin + ts.performanceTime;
+  // On the Date.now() clock, which the pages use too (each document's timeOrigin drifts after sleep).
+  const wallNow = Date.now() - performance.now() + ts.performanceTime;
   // contextTime is the frame being heard right now; the recorder saw that frame a little earlier.
   const ahead = (r.ctx.baseLatency || 0) + (r.ctx.outputLatency || 0);
   return Math.round((ts.contextTime + ahead + (w - wallNow) / 1000) * r.sr);
@@ -127,8 +144,11 @@ async function cut(clip) {
   for (let i = 0; i < 40 && rec === r && r.endFrame < f1; i++) await sleep(100);
   if (rec !== r) return { error: 'notRecording' };
   if (r.endFrame < f1) return { error: 'The sound for this line has not arrived. Is the video still playing?' };
+  if (f1 <= f0) return { error: 'This line has no length, so it was not saved.' };
+  // The start must be in the recording too: a line that was already playing when recording began
+  // is replayed rather than saved with its beginning cut off.
   const oldest = Math.max(r.startFrame, r.endFrame - r.ring.length);
-  if (f1 - oldest < r.sr * 0.3) return { error: 'tooEarly' };
+  if (f0 < oldest - r.sr * 0.03) return { error: 'tooEarly' };
   f0 = Math.max(f0, oldest);
   if (f1 - f0 > r.sr * 60) return { error: 'This line is longer than a minute, so it was not saved.' };
 

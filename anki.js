@@ -26,14 +26,17 @@ var MSAnki = (() => {
     try {
       res = await fetch(url, { method: 'POST', body: JSON.stringify({ action, version: 6, params: params || {} }) });
     } catch (e) {
-      throw new Error(`Anki isn't answering at ${url}. Open Anki and check that AnkiConnect is installed.`);
+      throw connErr(`Anki isn't answering at ${url}. Open Anki and check that AnkiConnect is installed.`);
     }
     let j;
-    try { j = await res.json(); } catch (e) { throw new Error(`Something else answers at ${url}, not AnkiConnect. Check the address.`); }
-    if (!j || typeof j !== 'object' || !('result' in j)) throw new Error(`Something else answers at ${url}, not AnkiConnect. Check the address.`);
+    try { j = await res.json(); } catch (e) { throw connErr(`Something else answers at ${url}, not AnkiConnect. Check the address.`); }
+    if (!j || typeof j !== 'object' || !('result' in j)) throw connErr(`Something else answers at ${url}, not AnkiConnect. Check the address.`);
     if (j.error) throw new Error('Anki: ' + j.error);
     return j.result;
   }
+
+  // Anki not reachable at that address (as opposed to Anki refusing one request).
+  function connErr(msg) { const e = new Error(msg); e.conn = true; return e; }
 
   // AnkiConnect listens on 8765 unless its webBindPort was changed (8766 is the usual second choice).
   // If the saved address doesn't answer as AnkiConnect, try those and remember the one that works.
@@ -98,8 +101,16 @@ var MSAnki = (() => {
   }
 
   // Adds one clip as a note. Returns the new note id.
-  async function addClip(clip, settings) {
-    const url = await prepare(settings.ankiUrl || 'http://127.0.0.1:8765');
+  // Runs fn with the working address. If Anki stopped answering (closed, or moved port), the
+  // address is looked up again next time instead of trusting the one found earlier.
+  async function withAnki(settings, fn) {
+    const saved = settings.ankiUrl || 'http://127.0.0.1:8765';
+    const url = await prepare(saved);
+    try { return await fn(url); } catch (e) { if (e && e.conn) ready.delete(saved); throw e; }
+  }
+
+  function addClip(clip, settings) { return withAnki(settings, url => addAt(url, clip, settings)); }
+  async function addAt(url, clip, settings) {
     const deck = (settings.ankiDeck || 'Multi Subtitles').trim();
     await call(url, 'createDeck', { deck });
     const filename = `multisub-${clip.created}-${clip.id}.wav`;
@@ -122,8 +133,8 @@ var MSAnki = (() => {
   }
 
   // Replaces the sound and text of a note made earlier from this clip (after a trim or edit).
-  async function updateClip(clip, settings) {
-    const url = await prepare(settings.ankiUrl || 'http://127.0.0.1:8765');
+  function updateClip(clip, settings) { return withAnki(settings, url => updateAt(url, clip)); }
+  async function updateAt(url, clip) {
     const filename = `multisub-${clip.created}-${clip.id}-${Date.now()}.wav`;
     await call(url, 'updateNoteFields', {
       note: {
@@ -139,8 +150,16 @@ var MSAnki = (() => {
     });
   }
 
-    // Checks that Anki is reachable and ready; returns the address that works.
-  const check = settings => prepare(settings.ankiUrl || 'http://127.0.0.1:8765');
+  // Checks that Anki is reachable and ready now (it asks Anki every time); returns the address that works.
+  async function check(settings) {
+    const saved = settings.ankiUrl || 'http://127.0.0.1:8765';
+    try {
+      return await withAnki(settings, async url => { await call(url, 'version'); return url; });
+    } catch (e) {
+      if (!e || !e.conn) throw e;
+      return prepare(saved); // look for it again (another port, or Anki just opened)
+    }
+  }
 
   return { addClip, updateClip, check, sourceOf, MODEL };
 })();

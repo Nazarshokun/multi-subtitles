@@ -112,3 +112,25 @@ body.practicing { overflow: hidden; }
 .practice .wlabel { font-size: 12px; color: var(--muted); margin: 10px 0 2px; }
 .practice .pmsg { min-height: 1.5em; }
 .practice .hard { padding-left: 18px; }
+.practice .popts { font-size: 13px; color: var(--muted); gap: 14px; margin: 6px 0 10px; }
+.practice .popts select { font-size: 13px; }
+.practice .small { font-size: 12px; margin: 2px 0 8px; }
+.practice .wavebox { position: relative; cursor: pointer; margin-top: 8px; }
+.practice .pwave.small { height: 46px; }
+.practice .phead-line { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; opacity: .8; pointer-events: none; }
+.practice .cloze { font-size: 21px; line-height: 2.1; margin: 10px 0; }
+.practice .cloze input { font: inherit; font-size: 19px; padding: 1px 6px; margin: 0 2px; border: 0; border-bottom: 2px solid var(--muted); border-radius: 4px 4px 0 0; background: var(--panel); color: var(--text); }
+.practice .cloze input:focus { outline: none; border-bottom-color: var(--accent); }
+.practice .cloze input.given, .practice .w.given { color: #3b82f6; }
+.practice .w.given { background: rgba(59, 130, 246, .15); }
+.practice .accents { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 8px; }
+.practice .accents button { min-width: 34px; padding: 4px 8px; font-size: 16px; }
+.practice .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.practice .chip { background: var(--soft); color: var(--accent); border-radius: 12px; padding: 2px 10px; font-size: 15px; }
+.practice .hard li { margin: 4px 0; }
+.practice button.mini { padding: 1px 7px; font-size: 12px; }
+.practice .microw { align-items: center; gap: 8px; margin: 8px 0; }
+.practice .microw select { max-width: 280px; }
+.practice .meter { flex: 1; max-width: 220px; height: 8px; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; }
+.practice .meter .fill { height: 100%; width: 0; background: #2e9d55; transition: width 60ms linear; }
+.practice .meter .fill.rec { background: var(--accent); }
