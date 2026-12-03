@@ -2,6 +2,7 @@
 
 A Chrome extension that shows two or more subtitle languages at once, stacked over the video.
 It's built for language learning, for example Italian on top and English below.
+It can also save single subtitle lines as audio clips, to listen to again or to study in Anki.
 
 Works on **Netflix**, **YouTube** and most other sites that play video in a normal `<video>` element.
 
@@ -27,6 +28,74 @@ Start a video, click the extension icon and tick the languages you want.
 
 Your choice is saved as language codes (for example `it`, `en`), so later episodes and videos show the same languages automatically.
 
+## Audio clips
+
+Save the sound of a subtitle line together with its text, then listen to it again or turn it into an Anki card.
+
+1. On a video, open the extension menu and click **Record this tab** (or press **⌥S** / **Alt+S**). The tab's sound is kept for the last 2 minutes, in memory only. Chrome shows that the tab is being shared, and the extension icon shows **REC**.
+2. After a line you like, press **⌥S** again (or click **Save line**). The line on screen, or the last one if none is showing, is saved with a little extra sound before and after. If the line is still playing, it waits until the line ends. A message on the video confirms each clip.
+3. Click **Clips…** in the menu to open the clips page.
+
+### Pick lines from the whole episode
+
+Click **Phrases…** in the menu to open a panel beside the video with every subtitle line of the episode, and its translation. The line that is playing is highlighted.
+
+- **Click** a line to select it. **Shift-click** another to select every line in between (or use ↑ ↓, with Shift to extend).
+- **Start − / +** and **End − / +** move the start or end by 0.1 s, if a word is cut off or a neighbouring line creeps in.
+- **▶ Preview** plays exactly what will be saved.
+- **Save clip** saves the selection as one clip (Enter does the same). With several lines selected, **Save each line** makes one clip per line instead.
+- **▶** next to a line, or a double-click, plays the video from there. Lines already saved have a ✓.
+
+If the lines played in the last 2 minutes, the clip is cut from the recording straight away. Otherwise the video jumps to them, plays them once to record them, and returns to where you were (paused again if it was paused). Up to 100 seconds of lines can be saved in one go. Recording has to be on: click **● Record** in the panel, **Record this tab** in the menu, or press ⌥S.
+
+### Let Claude pick the phrases (Auto-pick)
+
+In the Phrases panel, **✨ Auto-pick** asks Claude to read the whole episode's subtitles and choose the phrases most worth learning: natural, reusable expressions a little above your level, each with a short study note.
+
+1. Paste your Anthropic API key on the clips page under **Claude (Auto-pick)**. Get one at [console.anthropic.com](https://console.anthropic.com/settings/keys). A run on a full episode costs roughly $0.10–0.30.
+2. In the Phrases panel, click **✨ Auto-pick**, choose your **Level** and how many **Phrases**, and optionally a **Focus** (for example "passato prossimo" or "slang").
+3. Click **Pick phrases**. Claude's choices appear with the reason and a note, and are highlighted in the list. Untick any you don't want.
+4. Click **Save picked clips**. The extension replays and records them (in as few jumps as possible), and with **Send to Anki** ticked adds them as cards. The note goes into the card's *Notes* field.
+
+Only the subtitle text is sent to Claude (model `claude-opus-5-5`), never the sound. The key stays in this browser's extension storage and goes only to `api.anthropic.com`. If Claude declines a request for safety reasons, the API retries it on a fallback model in the same call.
+
+### Let Claude Code pick and save phrases (with your Claude subscription)
+
+Claude Code can do Auto-pick's job without an API key, and save the clips by itself:
+
+1. On the clips page, tick **Allow Claude Code to pick and save phrases**.
+2. Start the episode and press **⌥S** once, so the tab is being recorded.
+3. In Claude Code, in this repository, type `/pick-phrases` (for example `/pick-phrases A2 10 passato prossimo`), or just ask it to pick phrases from the episode.
+
+Claude Code reads the lines through `bridge/multisub_bridge.py`, a small helper that listens on `127.0.0.1:8767` only while the command runs. It chooses the phrases, then the extension replays and records them and adds them to Anki. The extension only checks that address while a tab is being recorded and the box is ticked.
+
+The first language in **Showing** gives the sentence; the other languages give the translation.
+If the line didn't play through without pausing or skipping, the video jumps back, replays it to record it, and returns.
+
+On the clips page you can:
+
+- **Play all**, with repeats, a pause between clips, shuffle and loop. Space starts and stops. **Hide text** blurs the words until you click them, for listening practice.
+- **✎ Dictation**: each clip plays, you type what you heard and press Enter. Every word is marked right, nearly right (accent, apostrophe or a small slip) or missed, with the translation and note below. ⌥P plays again, ⌥L plays at 0.75×, **Hint** shows the first letter of each word. At the end you see the hardest clips and can practise them again. Your best score shows on each clip.
+- **🎙 Shadowing**: press Enter, hear the clip, then after the beep say it the same way. You see both sound shapes on one time scale and hear the original and then yourself; the page says whether you were much slower or faster. Needs the microphone (Chrome asks once); recordings stay in the page and are not saved.
+- Both use the clips shown (pick a video or search first), in order or shuffled.
+- **→ Anki** adds a clip as a card: the front plays the line, the back shows the sentence and translation. **Send new ones to Anki** does every clip shown.
+- **Save to Downloads** puts the sound files and `clips.tsv` (audio, sentence, translation, source) in `Downloads/Multi Subtitles clips`.
+- **Timing**: add more sound around each line, or shift it if every clip starts early or late.
+
+Clips are 24 kHz mono WAV files (about 50 KB per second), which plays everywhere, including AnkiMobile.
+
+### Anki setup
+
+1. In Anki, install the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on (Tools → Add-ons → Get Add-ons, code `2055492159`) and restart Anki.
+2. On the clips page, click **Test connection**. Anki asks once whether to allow Multi Subtitles: click Yes.
+3. Choose the deck, and tick **Send each new clip to Anki** if you want cards made as you save.
+
+The extension creates a note type called *Multi Subtitles Clip* (fields Sentence, Translation, Audio, Source, Notes) and tags notes `multi-subtitles`. If another program already uses port 8765, set `webBindPort` in AnkiConnect's config (Tools → Add-ons → AnkiConnect → Config) to another port, such as 8766, and enter `http://127.0.0.1:8766` as the address. If the saved address doesn't answer as AnkiConnect, the extension also tries ports 8765 and 8766 and keeps the one that works.
+
+### Keep clips private
+
+Clips are recordings of the show's sound. Keep them for your own study and don't share them or upload them anywhere. Some sites may not allow recording their sound at all: if a clip comes out silent, the message on the video says so.
+
 ## How it finds subtitles
 
 | Site | How it works |
@@ -38,6 +107,7 @@ Your choice is saved as language codes (for example `it`, `en`), so later episod
 ## Privacy
 
 Everything runs in your browser. The extension sends nothing anywhere. It downloads subtitle files from the same servers the site's own player uses, and stores only your settings (languages, colours, sizes) in Chrome's sync storage.
+Audio clips stay in the extension's own storage on your computer. Auto-pick, only when you click it, sends the episode's subtitle text to Anthropic's API with your own key. They go to Anki only through AnkiConnect on your own computer (`127.0.0.1`), and only when you ask.
 
 ## Limits
 
@@ -52,7 +122,13 @@ Everything runs in your browser. The extension sends nothing anywhere. It downlo
 | `page-hook.js` | Runs inside the page. Finds subtitle tracks (Netflix data, YouTube caption list, downloaded subtitle files) and downloads them. |
 | `content.js` | Keeps the track list, parses WebVTT / SRT / TTML / YouTube json3 and draws the lines over the video. |
 | `popup.*` | The extension menu. |
-| `background.js` | Backup downloader for Netflix subtitle files. |
+| `background.js` | Backup downloader for Netflix subtitle files. Starts and stops recording, handles the ⌥S shortcut, sends clips to Anki. |
+| `offscreen.*`, `recorder-worklet.js` | The recorder: keeps the last 2 minutes of the tab's sound and cuts out a line as a WAV file. |
+| `clips.*` | The clips page: listen, send to Anki, save to Downloads. |
+| `sidepanel.*` | The Phrases panel: every line of the episode, pick and save. |
+| `clips-db.js`, `anki.js` | Clip storage (IndexedDB) and the AnkiConnect connection. |
+| `bridge/multisub_bridge.py`, `.claude/skills/pick-phrases/` | The Claude Code bridge and the `/pick-phrases` skill. |
+| `agent.js`, `vendor/anthropic-sdk.js` | Auto-pick: asks Claude which phrases to save. The SDK is the official Anthropic SDK bundled into one file (see `vendor/README.md`). |
 
 ## License
 

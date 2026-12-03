@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audio clips · Multi Subtitles</title>
+  <link rel="stylesheet" href="clips.css">
+</head>
+<body>
+  <header>
+    <h1>Audio clips</h1>
+    <span id="count" class="muted"></span>
+  </header>
+
+  <main>
+    <section class="player">
+      <div class="row">
+        <button id="playAll" type="button" class="primary">▶ Play all</button>
+        <button id="dictation" type="button" title="Hear each clip, type what you heard, see which words you missed">✎ Dictation</button>
+        <button id="shadowing" type="button" title="Hear each clip, repeat it into the microphone, compare with the original">🎙 Shadowing</button>
+        <label>Repeat each
+          <select id="repeat"><option>1</option><option>2</option><option>3</option><option>5</option></select>
+        </label>
+        <label>Pause
+          <select id="gap"><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="4">4 s</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="shuffle"> Shuffle</label>
+        <label class="check" title="Practise listening: the text stays hidden until you click it"><input type="checkbox" id="hideText"> Hide text</label>
+        <label class="check"><input type="checkbox" id="loop"> Loop</label>
+      </div>
+      <div class="row">
+        <input id="search" type="search" placeholder="Search words or titles…" autocomplete="off">
+        <select id="show"></select>
+      </div>
+    </section>
+
+    <ul id="list" class="clips"></ul>
+    <p id="empty" class="muted" hidden>No clips yet. On a video, open the extension menu, click <b>Record this tab</b>, then <b>Save line</b> after a line you like (or press the shortcut).</p>
+
+    <section class="bulk">
+      <h2>All clips shown above</h2>
+      <div class="row">
+        <button id="ankiAll" type="button">Send new ones to Anki</button>
+        <button id="dlAll" type="button">Save to Downloads</button>
+        <button id="delAll" type="button" class="danger">Delete…</button>
+      </div>
+      <p id="bulkMsg" class="muted"></p>
+    </section>
+
+    <section class="settings">
+      <h2>Anki</h2>
+      <p class="muted">Needs the free <a href="https://ankiweb.net/shared/info/2055492159" target="_blank" rel="noopener">AnkiConnect</a> add-on, with Anki open. Each clip becomes one card: you hear the line, then see the sentence and its translation.</p>
+      <label class="field">AnkiConnect address <input id="ankiUrl" type="url" spellcheck="false"></label>
+      <label class="field">Deck <input id="ankiDeck" type="text"></label>
+      <label class="check"><input type="checkbox" id="ankiAuto"> Send each new clip to Anki as soon as it is saved</label>
+      <div class="row"><button id="ankiTest" type="button">Test connection</button></div>
+      <p id="ankiMsg" class="muted"></p>
+
+      <h2>Claude (Auto-pick)</h2>
+      <p class="muted">In the Phrases panel, <b>✨ Auto-pick</b> sends the episode's subtitle text (not the sound) to Claude, which chooses the phrases worth learning at your level and adds a short study note to each. It needs your own Anthropic API key from <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. One run on a full episode costs roughly $0.10–0.30, billed to that key. The key is stored only in this browser and sent only to Anthropic.</p>
+      <label class="field">Anthropic API key <input id="anthropicKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>
+      <p id="keyMsg" class="muted"></p>
+
+      <h2>Claude Code</h2>
+      <p class="muted">Lets Claude Code on this computer (with your Claude subscription, no API key) read the episode's lines, pick phrases and save them as clips and Anki cards by itself. It only works while a tab is being recorded and the helper <code>bridge/multisub_bridge.py</code> is running.</p>
+      <label class="check"><input type="checkbox" id="bridgeOn"> Allow Claude Code to pick and save phrases</label>
+
+      <h2>Timing</h2>
+      <p class="muted">If clips cut off the first or last word, add more sound around the line. If every clip is early or late by the same amount, shift it.</p>
+      <label class="field">Before the line <span><input id="clipPadBefore" type="number" step="50" min="0" max="2000"> ms</span></label>
+      <label class="field">After the line <span><input id="clipPadAfter" type="number" step="50" min="0" max="3000"> ms</span></label>
+      <label class="field">Shift <span><input id="clipShift" type="number" step="25" min="-2000" max="2000"> ms (+ = later)</span></label>
+    </section>
+  </main>
+
+  <section id="practice" class="practice" hidden></section>
+  <audio id="audio" preload="auto"></audio>
+  <script src="clips-db.js"></script>
+  <script src="anki.js"></script>
+  <script src="clips.js"></script>
+  <script src="practice.js"></script>
+</body>
+</html>

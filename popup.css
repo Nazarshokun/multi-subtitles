@@ -76,5 +76,10 @@ input[type=search] { width: 100%; padding: 5px 8px; }
 .row.tight input { flex: 1; min-width: 0; }
 .row.tight select { flex: 0 0 auto; padding: 3px; }
 .dl { width: 24px; padding: 2px 0; }
+.clips-row { flex-wrap: wrap; }
+.clips-row button { flex: 1; padding: 4px 8px; }
+.clips-row #recBtn { flex: 1 0 100%; }
+#recBtn.on { border-color: var(--accent); color: #ff8a8a; }
+kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; background: var(--panel); }
 button:disabled { opacity: .3; cursor: default; }
 button:disabled:hover { border-color: var(--line); }

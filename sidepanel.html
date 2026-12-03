@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Phrases · Multi Subtitles</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header>
+    <div class="top">
+      <h1 id="title">Phrases</h1>
+      <button id="agentBtn" type="button" title="Let Claude choose the phrases worth learning in this episode">✨ Auto-pick</button>
+      <button id="recBtn" type="button">● Record</button>
+    </div>
+    <div class="row">
+      <input id="search" type="search" placeholder="Search the episode…" autocomplete="off">
+      <label class="check" title="Keep the line that is playing in view"><input type="checkbox" id="follow" checked> Follow</label>
+    </div>
+    <p id="notice" class="notice" hidden></p>
+    <section id="agent" class="agent" hidden>
+      <div class="row">
+        <label>Level
+          <select id="agLevel"><option>A1</option><option selected>A2</option><option>B1</option><option>B2</option><option>C1</option></select>
+        </label>
+        <label>Phrases
+          <select id="agCount"><option>5</option><option selected>10</option><option>15</option><option>20</option><option>30</option></select>
+        </label>
+      </div>
+      <input id="agFocus" type="text" placeholder="Focus (optional): everyday phrases, passato prossimo, slang…" autocomplete="off">
+      <div class="row">
+        <button id="agGo" type="button" class="primary">Pick phrases</button>
+        <button id="agCancel" type="button" hidden>Cancel</button>
+      </div>
+      <p id="agMsg" class="msg"></p>
+      <ul id="agList" class="aglist"></ul>
+      <div id="agActs" class="row" hidden>
+        <label class="check"><input type="checkbox" id="agAnki" checked> Send to Anki</label>
+        <button id="agSave" type="button" class="primary">Save picked clips</button>
+      </div>
+    </section>
+  </header>
+
+  <ul id="lines" class="lines"></ul>
+
+  <footer id="bar" hidden>
+    <div class="sel">
+      <span id="selInfo"></span>
+      <button id="clearSel" type="button" class="link">Clear</button>
+    </div>
+    <div class="nudges">
+      <span>Start</span>
+      <button type="button" data-n="s" data-d="-0.1" title="Start 0.1 s earlier">−</button>
+      <output id="nS">0.0</output>
+      <button type="button" data-n="s" data-d="0.1" title="Start 0.1 s later">+</button>
+      <span class="gap">End</span>
+      <button type="button" data-n="e" data-d="-0.1" title="End 0.1 s earlier">−</button>
+      <output id="nE">0.0</output>
+      <button type="button" data-n="e" data-d="0.1" title="End 0.1 s later">+</button>
+    </div>
+    <div class="acts">
+      <button id="previewBtn" type="button" title="Play exactly what will be saved">▶ Preview</button>
+      <button id="saveOne" type="button" class="primary">Save clip</button>
+      <button id="saveEach" type="button" hidden>Save each line</button>
+    </div>
+    <p id="hint" class="hint">⌘-click or tick ☐ to add more lines. Shift-click selects every line in between.</p>
+    <p id="msg" class="msg"></p>
+  </footer>
+
+  <script src="clips-db.js"></script>
+  <script src="sidepanel.js"></script>
+  <script type="module" src="agent.js"></script>
+</body>
+</html>

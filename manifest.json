@@ -1,11 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Multi Subtitles",
-  "version": "1.2.0",
-  "description": "Show several subtitle languages at once on Netflix, YouTube and other video sites.",
+  "version": "1.4.0",
+  "description": "Show several subtitle languages at once on Netflix, YouTube and other video sites, and save lines as audio clips for Anki.",
   "permissions": [
     "storage",
-    "scripting"
+    "scripting",
+    "tabCapture",
+    "offscreen",
+    "downloads",
+    "sidePanel"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -51,5 +55,17 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "commands": {
+    "save-line": {
+      "suggested_key": {
+        "default": "Alt+S",
+        "mac": "Alt+S"
+      },
+      "description": "Save the current subtitle line as an audio clip (the first press starts recording the tab)"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
   }
 }

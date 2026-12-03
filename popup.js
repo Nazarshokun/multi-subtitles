@@ -286,7 +286,84 @@ async function downloadLang(t) {
   }
 }
 
+// ------------------------------------------------------------------ audio clips
+let recording = false;
+let shortcut = '';
+
+async function recRefresh() {
+  let st = { tabId: null };
+  try { st = (await chrome.runtime.sendMessage({ type: 'recStatus' })) || st; } catch (e) { /* ignore */ }
+  recording = st.tabId != null && st.tabId === tabId;
+  const btn = $('recBtn');
+  btn.textContent = recording ? '■ Stop recording' : '● Record this tab';
+  btn.classList.toggle('on', recording);
+  btn.disabled = tabId == null;
+  const msg = $('recMsg');
+  if (!msg.dataset.sticky) {
+    const keys = shortcut ? ` or press ${shortcut}` : '';
+    msg.textContent = recording
+      ? `Recording this tab. Click Save line${keys} after a line you like.`
+      : st.tabId != null
+        ? 'Another tab is being recorded. Record this tab to switch.'
+        : `Record keeps the last 2 minutes of this tab's sound so you can save lines as audio.${shortcut ? ` ${shortcut} starts it too.` : ''}`;
+  }
+  try { $('clipCount').textContent = '· ' + (await MSClips.count()) + ' saved'; } catch (e) { /* ignore */ }
+}
+
+function recNote(text) {
+  const msg = $('recMsg');
+  msg.textContent = text;
+  msg.dataset.sticky = '1';
+  setTimeout(() => { delete msg.dataset.sticky; }, 6000);
+}
+
+async function recStart() {
+  // The stream id has to be made here, while the menu is open on this tab.
+  const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+  const r = await chrome.runtime.sendMessage({ type: 'recStart', tabId, streamId });
+  if (!r || r.error) throw new Error((r && r.error) || 'no answer');
+}
+
+function bindClips() {
+  $('recBtn').addEventListener('click', async () => {
+    try {
+      if (recording) await chrome.runtime.sendMessage({ type: 'recStop' });
+      else await recStart();
+    } catch (e) {
+      recNote("Couldn't record this tab: " + ((e && e.message) || e));
+    }
+    recRefresh();
+  });
+  $('saveBtn').addEventListener('click', async () => {
+    try {
+      let started = false;
+      if (!recording) { await recStart(); started = true; }
+      await chrome.tabs.sendMessage(tabId, { type: 'saveLine', started }).catch(() => {});
+      recNote(started
+        ? 'Recording started. Lines that played before now have no sound yet: save the next one.'
+        : 'Saving. The result shows on the video.');
+    } catch (e) {
+      recNote("Couldn't record this tab: " + ((e && e.message) || e));
+    }
+    recRefresh();
+  });
+  $('clipsBtn').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('clips.html') }));
+  $('phrasesBtn').addEventListener('click', async () => {
+    try {
+      await chrome.sidePanel.open({ tabId });
+      window.close();
+    } catch (e) {
+      recNote("Couldn't open the Phrases panel: " + ((e && e.message) || e));
+    }
+  });
+}
+
 async function main() {
+  try {
+    const cmd = (await chrome.commands.getAll()).find(c => c.name === 'save-line');
+    shortcut = (cmd && cmd.shortcut) || '';
+  } catch (e) { /* ignore */ }
+  bindClips();
   try { const f = localStorage.getItem('dlFormat'); if (f) $('dlFormat').value = f; } catch (e) { /* ignore */ }
   $('dlFormat').addEventListener('change', e => { try { localStorage.setItem('dlFormat', e.target.value); } catch (err) { /* ignore */ } });
   settings = { ...DEFAULTS, ...(await chrome.storage.sync.get(DEFAULTS)) };
@@ -294,8 +371,9 @@ async function main() {
   tabId = tab ? tab.id : null;
   bindControls();
   render(true);
+  recRefresh();
   await refresh();
-  setInterval(refresh, 1500);
+  setInterval(() => { refresh(); recRefresh(); }, 1500);
 }
 
 main();

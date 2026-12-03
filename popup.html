@@ -40,6 +40,17 @@
   </section>
 
   <section>
+    <h2>Audio clips <small id="clipCount"></small></h2>
+    <div class="row tight clips-row">
+      <button id="recBtn" type="button">● Record this tab</button>
+      <button id="saveBtn" type="button" title="Save the line on screen (or the last one) as an audio clip">Save line</button>
+      <button id="phrasesBtn" type="button" title="List every line of the video, pick the ones to save">Phrases…</button>
+      <button id="clipsBtn" type="button">Clips…</button>
+    </div>
+    <p id="recMsg" class="muted"></p>
+  </section>
+
+  <section>
     <h2>Subtitle file</h2>
     <label class="file">
       <input type="file" id="file" accept=".srt,.vtt,.ttml,.dfxp,.xml">
@@ -56,6 +67,7 @@
     <label class="check"><input type="checkbox" id="hideNative"> Hide the site's own subtitles</label>
   </section>
 
+  <script src="clips-db.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

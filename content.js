@@ -17,7 +17,10 @@
     fontSize: 4.2,  // % of video height
     bottom: 9,      // % of video height
     bgOpacity: 0.55,
-    hideNative: true
+    hideNative: true,
+    clipPadBefore: 250, // audio clips: ms kept before / after the line, and a shift for out-of-step sound
+    clipPadAfter: 400,
+    clipShift: 0
   };
   const PALETTE = ['#ffffff', '#ffe066', '#8fd3ff', '#b8f5c4', '#ffb3c7', '#d7b8ff'];
   const RANK = { sub: 0, cc: 1, tr: 2, asr: 3 };
@@ -44,6 +47,7 @@
   // ------------------------------------------------------------------ track bookkeeping
   const tracksByKey = new Map(); // video key -> { tracks, translations, needsTemplate }
   let lastKey = null;
+  const nfTitles = new Map();    // Netflix video id -> "Show S1:E2 Episode", from the page hook
   const pageTracks = new Map();  // id -> track (subtitle files seen on the page or loaded by the user)
   const cueStore = new Map();    // id -> { loading, cues, starts, error }
   const pending = new Map();     // id -> track being downloaded
@@ -159,6 +163,8 @@
         for (const [id, st] of cueStore) if (st.error && id.startsWith('yt:')) cueStore.delete(id);
       }
       dirty = true;
+    } else if (d.type === 'nfTitles' && d.titles && typeof d.titles === 'object') {
+      for (const [k, t] of Object.entries(d.titles)) if (typeof t === 'string') nfTitles.set(String(k), t);
     } else if (d.type === 'diag') {
       pageDiag = d.diag || null;
     } else if (d.type === 'sniffed' && d.track && !pageTracks.has(d.track.id)) {
@@ -168,6 +174,9 @@
       const st = cueStore.get(d.id);
       pending.delete(d.id);
       if (st) setCues(st, d.text, d.format);
+    } else if (d.type === 'playerDone') {
+      const res = ctlWait.get(d.id);
+      if (res) { ctlWait.delete(d.id); res(!!d.ok); }
     } else if (d.type === 'loadError') {
       const st = cueStore.get(d.id);
       const tr = pending.get(d.id);
@@ -486,9 +495,11 @@
   }
   function videoTitle() {
     let t = '';
-    if (IS_NETFLIX) {
+    if (IS_NETFLIX) t = nfTitles.get(currentKey()) || '';
+    if (IS_NETFLIX && !t) {
       const el = document.querySelector('[data-uia="video-title"]');
       if (el) t = [...el.querySelectorAll('h4, span')].map(n => n.textContent.trim()).filter(Boolean).join(' ') || el.textContent;
+      if (t && currentKey()) nfTitles.set(currentKey(), t.trim()); // the player hides it later; remember it
     }
     if (!t) t = document.title.replace(/\s*[-|–]\s*(YouTube|Netflix)\s*$/i, '');
     t = t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
@@ -524,6 +535,323 @@
       count: cues.length
     };
   }
+
+  // ------------------------------------------------------------------ audio clips
+  // The recorder stamps the tab's sound with wall-clock time. To cut out one subtitle line we need the
+  // wall-clock moment its start and end were playing, so keep a log of stretches of steady playback.
+  const wallNow = () => performance.timeOrigin + performance.now();
+  const timeline = []; // { video, rate, vt0, vt1, w1, offSum, n }: wall = offset + vt * 1000 / rate
+  let seg = null;
+
+  function sample(v) {
+    if (!v) return;
+    if (v.paused || v.seeking || v.ended) { seg = null; return; }
+    const w = wallNow(), vt = v.currentTime, rate = v.playbackRate || 1;
+    const off = w - (vt * 1000) / rate;
+    if (seg && seg.video === v && seg.rate === rate && vt >= seg.vt1 && Math.abs(off - seg.offSum / seg.n) < 250) {
+      seg.vt1 = vt; seg.w1 = w; seg.offSum += off; seg.n++;
+      return;
+    }
+    seg = { video: v, rate, vt0: vt, vt1: vt, w1: w, offSum: off, n: 1 };
+    timeline.push(seg);
+    while (timeline.length > 300 || (timeline.length > 1 && w - timeline[0].w1 > 180000)) timeline.shift();
+  }
+  for (const ev of ['timeupdate', 'playing', 'pause', 'seeking', 'seeked', 'ratechange', 'waiting']) {
+    document.addEventListener(ev, e => { if (e.target instanceof HTMLVideoElement) sample(e.target); }, true);
+  }
+
+  // The latest stretch of steady playback that covers the video time span [s, e].
+  function segmentFor(v, s, e) {
+    for (let i = timeline.length - 1; i >= 0; i--) {
+      const g = timeline[i];
+      if (g.video === v && g.vt0 <= e && g.vt1 >= e) return g.vt0 < s + 0.5 * (e - s) ? g : null;
+    }
+    return null;
+  }
+
+  function cuesOf(sel) {
+    const tr = sel.track;
+    if (tr.src === 'texttrack') {
+      const tt = tr.tt;
+      if (tt.mode === 'disabled') tt.mode = 'hidden';
+      return [...(tt.cues || [])].map(q => ({ start: q.startTime, end: q.endTime, text: cleanText(q.text || '') })).filter(q => q.text);
+    }
+    const st = cueStore.get(tr.id);
+    return (st && st.cues) || [];
+  }
+
+  // The line on screen now, or else the last one that finished.
+  function pickLine(cues, t) {
+    let cur = null, last = null;
+    for (const c of cues) {
+      if (c.start > t) break;
+      if (c.end > t) { if (!cur || c.start >= cur.start) cur = c; } else if (!last || c.end >= last.end) last = c;
+    }
+    const c = cur || last;
+    if (!c) return null;
+    // Two speakers' lines are sometimes separate cues shown together: keep them in one clip.
+    const together = cues.filter(x => x.start < c.end && x.end > c.start && Math.abs(x.start - c.start) < 0.3);
+    return {
+      start: Math.min(...together.map(x => x.start)),
+      end: Math.max(...together.map(x => x.end)),
+      text: together.map(x => x.text).join('\n')
+    };
+  }
+
+  // Text of another language for the same moment: the cues that overlap most of the line.
+  function overlapText(cues, s, e) {
+    const out = [];
+    for (const c of cues) {
+      if (c.start >= e) break;
+      const ov = Math.min(e, c.end) - Math.max(s, c.start);
+      if (ov > 0 && ov >= 0.4 * Math.min(e - s, c.end - c.start) && !out.includes(c.text)) out.push(c.text);
+    }
+    return out.join('\n');
+  }
+
+  // ---- small message box over the video
+  let toastEl = null, toastBox = null, toastTimer = null;
+  function toast(text, ms) {
+    const v = getVideo(true);
+    if (!toastEl) {
+      toastEl = document.createElement('multisub-toast');
+      const root = toastEl.attachShadow({ mode: 'closed' });
+      const style = document.createElement('style');
+      style.textContent = `.t { position:absolute; left:50%; top:14px; transform:translateX(-50%); max-width:80%;
+        background:rgba(20,20,24,.88); color:#fff; padding:8px 14px; border-radius:8px; white-space:pre-line; text-align:center;
+        font:600 15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; box-shadow:0 2px 10px rgba(0,0,0,.4); }`;
+      toastBox = document.createElement('div');
+      toastBox.className = 't';
+      root.append(style, toastBox);
+    }
+    const fs = document.fullscreenElement || document.webkitFullscreenElement || null;
+    const parent = fs && v && fs !== v && fs.contains(v) ? fs : document.documentElement;
+    if (toastEl.parentNode !== parent) parent.appendChild(toastEl);
+    const r = v ? v.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    toastEl.setAttribute('style',
+      'all:initial!important;display:block!important;position:fixed!important;pointer-events:none!important;z-index:2147483647!important;' +
+      `left:${r.left}px!important;top:${r.top}px!important;width:${r.width}px!important;height:${r.height}px!important;`);
+    toastBox.textContent = text;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl && toastEl.setAttribute('style', 'display:none!important'), ms || 3000);
+  }
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const short = s => (s.length > 70 ? s.slice(0, 67) + '…' : s).replace(/\n/g, ' / ');
+  let saving = false;
+
+  // ---- player control: jump, play, pause (Netflix needs its own player for this, see page-hook.js)
+  let ctlId = 0;
+  const ctlWait = new Map();
+  function control(action, time) {
+    if (IS_NETFLIX) {
+      return new Promise(res => {
+        const id = ++ctlId;
+        ctlWait.set(id, res);
+        toPage({ type: 'player', id, action, time });
+        setTimeout(() => { if (ctlWait.delete(id)) res(false); }, 1500);
+      });
+    }
+    const v = getVideo(true);
+    if (!v) return Promise.resolve(false);
+    if (action === 'seek') v.currentTime = time;
+    else if (action === 'play') v.play().catch(() => {});
+    else if (action === 'pause') v.pause();
+    return Promise.resolve(true);
+  }
+  async function seekTo(v, t) {
+    if (!(await control('seek', t))) throw new Error("couldn't jump in this player.");
+    const until = Date.now() + 8000;
+    await sleep(60);
+    while ((v.seeking || Math.abs(v.currentTime - t) > 1) && Date.now() < until) await sleep(50);
+  }
+  async function playUntil(v, t, maxMs) {
+    if (v.paused) await control('play');
+    const limit = Date.now() + maxMs;
+    let started = false;
+    while (v.currentTime < t && Date.now() < limit) {
+      sample(v);
+      if (!v.paused) started = true;
+      else if (started) return false; // paused by the viewer
+      await sleep(80);
+    }
+    sample(v);
+    return v.currentTime >= t;
+  }
+
+  // Steady playback that covers [s, e] and is still inside the recorder's 2 minutes.
+  function covered(v, s, e) {
+    const g = segmentFor(v, s, e);
+    if (!g || g.vt0 > s + 0.05) return null;
+    return wallNow() - (g.offSum / g.n + (s * 1000) / g.rate) < 110000 ? g : null;
+  }
+
+  function otherLangs(sels, s, e) {
+    return sels.slice(1)
+      .map(sel => ({ lang: sel.track.lang, text: overlapText(cuesOf(sel), s, e) }))
+      .filter(x => x.text);
+  }
+
+  async function sendCut(g, item, sels) {
+    const padB = settings.clipPadBefore / 1000, padA = settings.clipPadAfter / 1000;
+    const off = g.offSum / g.n + settings.clipShift;
+    const s = Math.max(item.start - padB, g.vt0), e = Math.min(item.end + padA, g.vt1);
+    const clip = {
+      wallStart: off + (s * 1000) / g.rate,
+      wallEnd: off + (e * 1000) / g.rate,
+      vtStart: item.start,
+      vtEnd: item.end,
+      text: item.text,
+      note: item.note || '',
+      translations: otherLangs(sels, item.start, item.end),
+      lang: sels[0].track.lang,
+      title: videoTitle(),
+      site: SITE,
+      url: location.href
+    };
+    try { return (await chrome.runtime.sendMessage({ type: 'clip', clip })) || { error: 'no answer from the extension' }; } catch (err) { return { error: String((err && err.message) || err) }; }
+  }
+
+  const whyNot = err => err === 'notRecording' ? 'recording is off. Press the shortcut once (or Record in the menu) to start it.'
+    : err === 'tooEarly' ? 'recording started after this line.' : err;
+
+  // Saves each item ({ start, end, text }) as one clip. Uses the recorded sound if those lines played
+  // through recently; otherwise jumps back, plays them once to record them, and returns to where you were.
+  async function saveItems(items, opts) {
+    opts = opts || {};
+    const v = getVideo(true);
+    if (!v) return { error: 'No video on this page.' };
+    if (saving) return { error: 'Still saving the previous clip.' };
+    const sels = chooseTracks(availableTracks(v));
+    if (!sels.length) return { error: 'Pick a subtitle language in the extension menu first.' };
+    if (!items.length) return { error: 'Nothing to save.' };
+    const padB = settings.clipPadBefore / 1000, padA = settings.clipPadAfter / 1000;
+    const s = Math.min(...items.map(i => i.start)) - padB, e = Math.max(...items.map(i => i.end)) + padA;
+    if (e - s > 100) return { error: 'That is more than 100 seconds of video. Pick fewer lines.' };
+    const label = items.length === 1 ? short(items[0].text) : `${items.length} lines`;
+
+    saving = true;
+    let back = null;
+    try {
+      sample(v);
+      let g = covered(v, s, e);
+      // The lines are playing right now: wait for them to finish.
+      if (!g && !v.paused && v.currentTime >= s - 0.2 && v.currentTime < e) {
+        const segNow = timeline[timeline.length - 1];
+        if (segNow && segNow.video === v && segNow.vt0 <= s + 0.05) {
+          toast('⏺ Saving when the line ends…\n' + label, 8000);
+          await playUntil(v, e, ((e - v.currentTime) / (v.playbackRate || 1)) * 1000 + 5000);
+          g = covered(v, s, e);
+        }
+      }
+      let results = null;
+      if (g) {
+        results = [];
+        for (const it of items) results.push(await sendCut(g, it, sels));
+        if (results.some(r => r.error === 'tooEarly')) { g = null; results = null; }
+      }
+      if (!g && opts.replay !== false) {
+        back = { t: v.currentTime, paused: v.paused };
+        toast('⏪ Replaying to record…\n' + label, ((e - s) + 4) * 1000);
+        await seekTo(v, Math.max(0, s - 0.5));
+        const ok = await playUntil(v, e, ((e - s) / (v.playbackRate || 1)) * 1000 + 15000);
+        g = ok ? covered(v, s, e) : null;
+        await seekTo(v, back.t).catch(() => {});
+        if (back.paused) await control('pause');
+        back = null;
+        if (!ok) return { error: 'Replay stopped before the end, so nothing was saved.' };
+        if (!g) return { error: 'The video stalled while replaying. Try again.' };
+        results = [];
+        for (const it of items) results.push(await sendCut(g, it, sels));
+      }
+      if (!results) return { error: 'The line has to play through without pausing or skipping. Play it again, then save.' };
+      const good = results.filter(r => r.ok);
+      const bad = results.find(r => !r.ok);
+      let msg = good.length === 1 && items.length === 1
+        ? `✓ Saved (${good[0].duration.toFixed(1)} s): ${label}`
+        : `✓ Saved ${good.length} of ${items.length} clips`;
+      if (!good.length) msg = 'Not saved: ' + whyNot(bad.error);
+      else if (bad) msg += '\nOne failed: ' + whyNot(bad.error);
+      if (good.some(r => r.silent)) msg += '\n⚠︎ A clip is silent. This site may block recording its sound.';
+      const ankiErr = good.find(r => r.anki && r.anki !== 'ok');
+      if (good.some(r => r.anki === 'ok')) msg += '\n→ added to Anki';
+      if (ankiErr) msg += '\nAnki: ' + ankiErr.anki;
+      toast(msg, bad || ankiErr ? 6000 : 3000);
+      return { ok: good.length > 0, saved: good.length, results, message: msg };
+    } catch (err) {
+      return { error: String((err && err.message) || err) };
+    } finally {
+      if (back) { await seekTo(v, back.t).catch(() => {}); if (back.paused) await control('pause'); }
+      saving = false;
+    }
+  }
+
+  async function saveLine(started) {
+    const v = getVideo(true);
+    if (!v) return false; // another frame has the video
+    if (started) {
+      toast('🎙 Recording the sound of this tab.\nPress the shortcut again after a line to save it.', 4500);
+      return true;
+    }
+    const sels = chooseTracks(availableTracks(v));
+    if (!sels.length) { toast('Pick a subtitle language in the extension menu first.'); return true; }
+    const cues = cuesOf(sels[0]);
+    if (!cues.length) { toast('The subtitles are still loading. Try again in a moment.'); return true; }
+    const line = pickLine(cues, v.currentTime);
+    if (!line) { toast('No subtitle line yet.'); return true; }
+    const r = await saveItems([line]);
+    if (r.error) toast('Not saved: ' + whyNot(r.error), 4500);
+    return true;
+  }
+
+  // ---- for the Phrases panel
+  function linesInfo() {
+    const v = getVideo(true);
+    if (!v) return null;
+    const sels = chooseTracks(availableTracks(v));
+    const base = { title: videoTitle(), key: currentKey() || location.href, time: v.currentTime, paused: v.paused };
+    if (!sels.length) return { ...base, error: 'noLang' };
+    const cues = cuesOf(sels[0]);
+    if (!cues.length) return { ...base, error: 'loading' };
+    const lines = [];
+    for (const c of cues) {
+      const last = lines[lines.length - 1];
+      if (last && Math.abs(c.start - last.start) < 0.3 && c.start < last.end) {
+        last.end = Math.max(last.end, c.end);
+        if (!last.text.includes(c.text)) last.text += '\n' + c.text;
+      } else lines.push({ start: c.start, end: c.end, text: c.text });
+    }
+    const others = sels.slice(1).map(sel => cuesOf(sel));
+    for (const l of lines) l.tr = others.map(cs => overlapText(cs, l.start, l.end)).filter(Boolean).join('\n');
+    return { ...base, langs: sels.map(x => x.track.lang), lines };
+  }
+
+  async function preview(start, end) {
+    const v = getVideo(true);
+    if (!v) return { error: 'No video on this page.' };
+    if (saving) return { error: 'Busy saving a clip.' };
+    const s = start - settings.clipPadBefore / 1000, e = end + settings.clipPadAfter / 1000;
+    await seekTo(v, Math.max(0, s));
+    await playUntil(v, e, ((e - s) / (v.playbackRate || 1)) * 1000 + 15000);
+    await control('pause');
+    return { ok: true };
+  }
+
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (!msg) return;
+    if (msg.type === 'saveLine') { saveLine(!!msg.started).catch(e => console.debug('[Multi Subtitles]', e)); return; }
+    if (msg.type === 'toast') { if (getVideo(true)) toast(msg.text, 5000); return; }
+    if (!getVideo(true)) return; // let the frame that has the video answer
+    let p;
+    if (msg.type === 'lines') p = Promise.resolve(linesInfo());
+    else if (msg.type === 'now') { const v = getVideo(); p = Promise.resolve({ time: v.currentTime, paused: v.paused, key: currentKey() || location.href, saving }); }
+    else if (msg.type === 'saveItems') p = saveItems(msg.items || []);
+    else if (msg.type === 'preview') p = preview(msg.start, msg.end);
+    else if (msg.type === 'jump') p = seekTo(getVideo(), Math.max(0, msg.time)).then(() => control('play')).then(() => ({ ok: true }));
+    else return;
+    p.then(sendResponse, e => sendResponse({ error: String((e && e.message) || e) }));
+    return true;
+  });
 
   window.__multiSub = {
     handle: async msg => {

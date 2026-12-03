@@ -1,0 +1,68 @@
+:root {
+  --bg: #16171b;
+  --panel: #1f2126;
+  --line: #30333a;
+  --text: #ececf1;
+  --muted: #9a9ca5;
+  --accent: #e50914;
+  --sel: #3a1c1e;
+  --now: #2a2c33;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+[hidden] { display: none !important; }
+
+header { padding: 10px 12px 8px; border-bottom: 1px solid var(--line); }
+.top { display: flex; align-items: center; gap: 8px; }
+h1 { flex: 1; min-width: 0; margin: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.check { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); white-space: nowrap; }
+input[type=checkbox] { accent-color: var(--accent); }
+input[type=search] { flex: 1; min-width: 0; }
+button, input[type=search] { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; }
+button { cursor: pointer; }
+button:hover { border-color: #555; }
+button:disabled { opacity: .4; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.link { border: none; background: none; color: var(--muted); padding: 0 2px; text-decoration: underline; }
+#recBtn.on { border-color: var(--accent); color: #ff8a8a; }
+.notice { margin: 8px 0 0; padding: 7px 9px; border-radius: 6px; background: #3a2c12; color: #ffd98a; white-space: pre-line; }
+
+.lines { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 4px 0; }
+.lines li { display: flex; gap: 8px; padding: 6px 12px; cursor: pointer; border-left: 3px solid transparent; user-select: none; }
+.lines li:hover { background: var(--panel); }
+.lines li.now { background: var(--now); border-left-color: var(--muted); }
+.lines li.sel { background: var(--sel); border-left-color: var(--accent); }
+.lines .t { flex: 0 0 auto; width: 44px; color: var(--muted); font: 12px/1.6 ui-monospace, monospace; }
+.lines .b { flex: 1; min-width: 0; }
+.lines .x { white-space: pre-line; }
+.lines .tr { color: var(--muted); font-size: 12.5px; white-space: pre-line; }
+.lines .mark { flex: 0 0 auto; color: #2e9d55; font-size: 12px; }
+.lines .jump { flex: 0 0 auto; visibility: hidden; padding: 0 6px; height: 22px; font-size: 11px; }
+.lines li:hover .jump { visibility: visible; }
+
+footer { border-top: 1px solid var(--line); padding: 8px 12px 10px; background: var(--bg); }
+.sel { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); }
+.nudges { display: flex; align-items: center; gap: 4px; margin-top: 6px; color: var(--muted); }
+.nudges button { width: 26px; padding: 2px 0; }
+.nudges output { min-width: 34px; text-align: center; font: 12px ui-monospace, monospace; color: var(--text); }
+.nudges .gap { margin-left: 10px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.msg { margin: 6px 0 0; color: var(--muted); white-space: pre-line; min-height: 1.2em; }
+.lines .pick { flex: 0 0 auto; margin: 3px 0 0; cursor: pointer; }
+.hint { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+
+.agent { margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); max-height: 55vh; overflow-y: auto; }
+.agent label { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+.agent select, .agent input[type=text] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.agent input[type=text] { width: 100%; margin-top: 8px; }
+#agentBtn.on { border-color: #b48cff; color: #d2b8ff; }
+.aglist { list-style: none; margin: 6px 0 0; padding: 0; }
+.aglist li { display: flex; gap: 6px; padding: 5px 2px; border-top: 1px solid var(--line); }
+.aglist li input { margin-top: 3px; accent-color: var(--accent); }
+.aglist .t { flex: 0 0 auto; width: 38px; color: var(--muted); font: 12px/1.6 ui-monospace, monospace; cursor: pointer; }
+.aglist .x { white-space: pre-line; cursor: pointer; }
+.aglist .why { color: var(--muted); font-size: 12px; }
+.aglist .note { color: #c9b6ff; font-size: 12px; }

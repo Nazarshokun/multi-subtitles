@@ -120,11 +120,31 @@
     postDiag();
   }
 
+  // Episode names, from Netflix's metadata ({ video: { title, type, seasons: [{ seq, episodes: [{ id, seq, title }] }] } }).
+  // Sent to the content script so clips are named "Show S2:E9 Episode" instead of "Netflix".
+  function inspectNetflixMeta(value) {
+    const video = value && value.video;
+    if (!video || typeof video.title !== 'string' || !video.title) return;
+    const titles = {};
+    const id = video.id || video.videoId;
+    if (id) titles[String(id)] = video.title;
+    for (const season of Array.isArray(video.seasons) ? video.seasons : []) {
+      for (const ep of Array.isArray(season && season.episodes) ? season.episodes : []) {
+        const eid = ep && (ep.id || ep.episodeId);
+        if (!eid) continue;
+        const code = season.seq != null && ep.seq != null ? ` S${season.seq}:E${ep.seq}` : '';
+        titles[String(eid)] = `${video.title}${code}${ep.title ? ' ' + ep.title : ''}`;
+      }
+    }
+    if (Object.keys(titles).length) post({ type: 'nfTitles', titles });
+  }
+
   if (IS_NETFLIX) {
     const _parse = JSON.parse;
     const safeInspect = v => {
       if (!v || typeof v !== 'object') return;
       try { inspectNetflix(v); } catch (e) { noteError(e); }
+      try { inspectNetflixMeta(v); } catch (e) { noteError(e); }
     };
     JSON.parse = function () {
       const value = _parse.apply(this, arguments);
@@ -307,6 +327,27 @@
         r => post({ type: 'loaded', id: d.track.id, text: r.text, format: r.format }),
         err => post({ type: 'loadError', id: d.track.id, error: String((err && err.message) || err) })
       );
+    } else if (d.type === 'player' && IS_NETFLIX) {
+      post({ type: 'playerDone', id: d.id, ok: nfControl(d.action, d.time) });
     }
   });
+
+  // Netflix stops playback with an error if the page changes video.currentTime itself,
+  // so jumps and play/pause go through Netflix's own player.
+  function nfControl(action, time) {
+    try {
+      const vp = window.netflix.appContext.state.playerApp.getAPI().videoPlayer;
+      const ids = vp.getAllPlayerSessionIds();
+      const id = ids.find(x => /watch/i.test(x)) || ids[ids.length - 1];
+      const p = vp.getVideoPlayerBySessionId(id);
+      if (!p) return false;
+      if (action === 'seek') p.seek(Math.round(time * 1000));
+      else if (action === 'play') p.play();
+      else if (action === 'pause') p.pause();
+      else return false;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
 })();
