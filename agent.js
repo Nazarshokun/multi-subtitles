@@ -112,4 +112,101 @@ async function autoPick({ apiKey, lines, langs, level, count, focus, title, sign
   return { picks, usage: res.usage };
 }
 
-window.MSAgent = { autoPick, MODEL };
+// ---------------------------------------------------------------- Episode prep
+// Before watching: the 10-15 words and phrases most likely to stop the learner, each with its
+// meaning and the line where it is heard, so they can learn them first and recognise them later.
+const PREP_SCHEMA = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          term: { type: 'string', description: 'The word or phrase as the learner should learn it' },
+          forms: { type: 'array', items: { type: 'string' }, description: 'The exact spellings it has in the subtitle lines (e.g. a conjugated verb), so it can be highlighted' },
+          lemma: { type: 'string', description: 'Dictionary form (infinitive, singular), or the same as term' },
+          meaning: { type: 'string', description: 'Meaning in the support language, a few words' },
+          line: { type: 'integer', description: 'Number of the line where it is heard most clearly' },
+          why: { type: 'string', description: 'Why it matters: idiom, false friend, frequent word, grammar point; a few words' }
+        },
+        required: ['term', 'forms', 'lemma', 'meaning', 'line', 'why'],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ['items'],
+  additionalProperties: false
+};
+
+function prepPrompt({ lines, langs, level, count, title }) {
+  const target = langName(langs[0]);
+  const support = langs.length > 1 ? langName(langs[1]) : 'English';
+  const listing = lines
+    .map((l, i) => `#${i} [${clock(l.start)}] ${l.text.replace(/\n/g, ' / ')}` + (l.tr ? `  =>  ${l.tr.replace(/\n/g, ' / ')}` : ''))
+    .join('\n');
+  const system = `You prepare a language learner to watch a TV episode.
+The learner is studying ${target} at CEFR level ${level}. They know ${support}.
+Each subtitle line is numbered and shows its start time, the ${target} text and, after "=>", a ${support} translation.
+
+Choose the words and short phrases from this episode that would most likely stop this learner from understanding it:
+- Above their level but important here: they come back several times, or a scene depends on them.
+- Idioms and fixed expressions whose meaning isn't the sum of the words; false friends; common verbs in a form the learner may not recognise.
+- Not names, not words the learner surely knows at ${level}, not rare words that appear once and don't matter.
+- "forms" lists the exact spellings used in the lines (as written there, e.g. "sposarti" for "sposarsi"), so they can be found in the subtitles.
+- "line" is the line where the term is heard most clearly, preferably a short one.
+Write "meaning" and "why" in ${support}, briefly. Order the items by when they first appear.`;
+  const user = `Episode: ${title || 'unknown'}\nChoose ${count} words or phrases.\n\n${listing}`;
+  return { system, user };
+}
+
+// Returns { items: [{ term, forms, lemma, meaning, why, start, end, example }] } or { error }.
+async function episodePrep({ apiKey, lines, langs, level, count, title, signal }) {
+  if (!apiKey) return { error: 'noKey' };
+  if (!lines || !lines.length) return { error: 'No subtitle lines yet.' };
+  const { system, user } = prepPrompt({ lines, langs, level, count, title });
+  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+  let res;
+  try {
+    res = await client.beta.messages.parse({
+      model: MODEL,
+      max_tokens: 16000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort: 'medium', format: jsonSchemaOutputFormat(PREP_SCHEMA) },
+      system,
+      messages: [{ role: 'user', content: user }]
+    }, { signal });
+  } catch (err) {
+    return { error: friendly(err) };
+  }
+  if (res.stop_reason === 'refusal') return { error: 'Claude declined to prepare this episode.' };
+  if (res.stop_reason === 'max_tokens') return { error: 'The answer was cut off. Ask for fewer words.' };
+  const out = res.parsed_output;
+  if (!out || !Array.isArray(out.items)) return { error: 'Claude did not return a list. Try again.' };
+  return { items: cleanPrep(out.items, lines), usage: res.usage };
+}
+
+// Shared with the Claude Code route (background.js): checks the items against the lines.
+function cleanPrep(items, lines) {
+  const out = [];
+  const seen = new Set();
+  for (const it of items) {
+    const term = String(it.term || '').trim();
+    const n = Math.round(Number(it.line));
+    if (!term || seen.has(term.toLowerCase()) || !(n >= 0 && n < lines.length)) continue;
+    seen.add(term.toLowerCase());
+    const l = lines[n];
+    out.push({
+      term,
+      forms: (Array.isArray(it.forms) ? it.forms : []).map(f => String(f).trim()).filter(Boolean).slice(0, 6),
+      lemma: String(it.lemma || term).trim(),
+      meaning: String(it.meaning || '').trim(),
+      why: String(it.why || '').trim(),
+      start: l.start, end: l.end, example: l.text
+    });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+window.MSAgent = { autoPick, episodePrep, MODEL };

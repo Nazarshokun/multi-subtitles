@@ -66,3 +66,21 @@ footer { border-top: 1px solid var(--line); padding: 8px 12px 10px; background: 
 .aglist .x { white-space: pre-line; cursor: pointer; }
 .aglist .why { color: var(--muted); font-size: 12px; }
 .aglist .note { color: #c9b6ff; font-size: 12px; }
+
+/* ---- episode prep */
+#prepBtn.on { border-color: #4fa3ff; color: #a9d2ff; }
+.prep .muted { color: var(--muted); }
+.prlist li { display: block; }
+.prlist .head { display: flex; align-items: baseline; gap: 6px; }
+.prlist .term { font-weight: 700; font-size: 15px; }
+.prlist .lemma { color: var(--muted); font-size: 12px; }
+.prlist .meaning { color: #a9d2ff; }
+.prlist .why { color: var(--muted); font-size: 12px; }
+.prlist .ex { display: flex; gap: 6px; align-items: baseline; margin-top: 2px; font-size: 12.5px; color: #cfd0d6; }
+.prlist .ex .t { width: auto; }
+.prlist .ex button { padding: 0 6px; font-size: 11px; height: 20px; }
+.prlist li.known { opacity: .45; }
+.prlist li.known .term { text-decoration: line-through; }
+.prlist.hide .meaning, .prlist.hide .why { filter: blur(5px); cursor: pointer; }
+.prlist.hide li.show .meaning, .prlist.hide li.show .why { filter: none; }
+.prlist mark { background: rgba(79, 163, 255, .25); color: inherit; border-radius: 3px; }

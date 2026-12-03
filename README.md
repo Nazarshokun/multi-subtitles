@@ -84,6 +84,9 @@ On the clips page you can:
   - After checking: **↻ Try again** (⌥R) on the same clip, or Next (Enter). The score line also says how many times you listened and how many hints you used.
   - At the end: your average, the words you missed most, and the hardest clips with a ▶ button and **Practise these again**. Your best score shows on each clip.
 - **🎙 Shadowing**: press Enter, hear the clip, then after the beep say it the same way. You see both sound shapes on one time scale and hear the original and then yourself; the page says whether you were much slower or faster. Needs the microphone (Chrome asks once); recordings stay in the page and are not saved. Choose the microphone at the top; its level bar should move when you speak. If it stays flat (for example the MacBook lid is closed, which turns its microphone off), the page says so while you are still recording.
+  - **Check my words** (optional): Chrome's speech recognition writes down what you said and marks each word of the sentence as recognised or missed, like a dictation you speak. It uses the system's default microphone, and Chrome sends the sound to Google for this, so it is off until you tick it. The recognizer makes mistakes too.
+  - **Melody**: the pitch of your voice and of the original, both stretched to the same length and measured from each speaker's own middle, so you can see whether your voice rises and falls in the same places.
+  - At the end: your average word score and the clips to say again.
 - Both use the clips shown (pick a video or search first), in order or shuffled.
 - **→ Anki** adds a clip as a card: the front plays the line, the back shows the sentence and translation. **Send new ones to Anki** does every clip shown.
 - **Save to Downloads** puts the sound files and `clips.tsv` (audio, sentence, translation, source) in `Downloads/Multi Subtitles clips`.
@@ -140,3 +143,13 @@ Audio clips stay in the extension's own storage on your computer. Auto-pick, onl
 ## License
 
 MIT
+
+
+## Episode prep (📚 Prep in the Phrases panel)
+
+Before you watch, get the 10–20 words and phrases most likely to stop you in this episode, each with its dictionary form, meaning, why it matters and the line where you hear it.
+- **Make warm-up list** uses your Anthropic API key (as Auto-pick does) at the level set under Auto-pick. Without a key: record the tab and type `/episode-prep` in Claude Code (optionally with a level and a number, e.g. `/episode-prep B1 15`).
+- ▶ plays the word's line in the video, the time jumps to it. **Hide meanings** blurs the meanings so you can test yourself (click a word to reveal it). Tick the ones you know.
+- While you watch, the words you don't know yet are **underlined in blue** in the subtitles.
+- **Save as clips** records the line of each word you don't know yet as a clip, with the word and its meaning as the note (and sends them to Anki if ticked).
+- The list is kept per episode (the last 40 episodes).

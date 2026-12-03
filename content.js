@@ -354,12 +354,49 @@
         .line { max-width: 92%; text-align:center; line-height:1.25; font-weight:600; white-space:pre-line;
                 text-shadow: 0 0 3px #000, 0 0 2px #000, 0 1px 2px #000; }
         .line span { background: rgba(0,0,0,var(--bg,.55)); padding:.04em .35em; border-radius:.18em;
-                     -webkit-box-decoration-break: clone; box-decoration-break: clone; }`;
+                     -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+        .line mark { background:none; color:inherit; text-decoration: underline .12em #4fa3ff; text-underline-offset:.18em; }`;
       box = document.createElement('div');
       box.className = 'box';
       root.append(style, box);
     }
     if (hostEl.parentNode !== parent) parent.appendChild(hostEl);
+  }
+
+  // ---- episode prep: the warm-up words (see prep.js) are underlined in the first language's line
+  let prepRe = null, prepFor = null;
+  async function loadPrepWords() {
+    const key = String(currentKey() || location.href);
+    prepFor = key;
+    let re = null;
+    try {
+      const v = (await chrome.storage.local.get('prep:' + key))['prep:' + key];
+      const forms = v && Array.isArray(v.items)
+        ? v.items.filter(it => !it.known).flatMap(it => (it.forms && it.forms.length ? it.forms : [it.term])).filter(Boolean)
+        : [];
+      if (forms.length) {
+        const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        re = new RegExp(`(?<![\\p{L}\\p{N}])(${forms.sort((a, b) => b.length - a.length).map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+      }
+    } catch (e) { re = null; }
+    if (prepFor !== key) return;
+    prepRe = re;
+    lastSig = '';
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && prepFor && changes['prep:' + prepFor]) loadPrepWords();
+  });
+  function withPrepMarks(span, txt) {
+    if (!prepRe) { span.textContent = txt; return; }
+    let pos = 0;
+    for (const m of txt.matchAll(prepRe)) {
+      span.append(txt.slice(pos, m.index));
+      const mk = document.createElement('mark');
+      mk.textContent = m[0];
+      span.append(mk);
+      pos = m.index + m[0].length;
+    }
+    span.append(txt.slice(pos));
   }
 
   function hide() {
@@ -396,6 +433,7 @@
     }
     if (!chosen.length) return hide();
 
+    if (String(currentKey() || location.href) !== prepFor) loadPrepWords();
     const texts = chosen.map(sel => activeText(sel, v.currentTime));
     const r = v.getBoundingClientRect();
     const fs = document.fullscreenElement || document.webkitFullscreenElement || null;
@@ -420,7 +458,7 @@
       line.className = 'line';
       line.style.color = settings.colors[idx] || PALETTE[idx % PALETTE.length];
       const span = document.createElement('span');
-      span.textContent = txt;
+      if (idx === 0) withPrepMarks(span, txt); else span.textContent = txt;
       line.appendChild(span);
       box.appendChild(line);
     });

@@ -54,6 +54,7 @@ async function loadLines() {
   await loadSaved();
   renderLines();
   renderBar();
+  if (typeof loadPrep === 'function') loadPrep(); // prep.js: the warm-up list of this episode
 }
 
 function notice() {
@@ -436,6 +437,22 @@ $('agGo').onclick = async () => {
 };
 $('agCancel').onclick = () => { if (agAbort) agAbort.abort(); };
 
+// Sends saved clips to Anki (skipping those "Send each new clip to Anki" already sent) and adds
+// the outcome to the message line with this id.
+async function sendIdsToAnki(ids, msgId) {
+  let sent = 0, err = null;
+  for (const id of ids) {
+    const c = await MSClips.get(id).catch(() => null);
+    if (c && c.anki) { sent++; continue; }
+    try {
+      const r = await chrome.runtime.sendMessage({ type: 'ankiSend', id });
+      if (r && r.error) throw new Error(r.error);
+      sent++;
+    } catch (e) { err = (e && e.message) || String(e); break; }
+  }
+  $(msgId).textContent += err ? `\nAnki: ${err}` : `\n→ ${sent} added to Anki.`;
+}
+
 $('agSave').onclick = async () => {
   if (!picksHere()) {
     agMsg('These picks are for another video. Go back to it, or run Auto-pick again here.');
@@ -445,19 +462,7 @@ $('agSave').onclick = async () => {
   const items = chosen.map(p => ({ start: p.start, end: p.end, text: p.text, note: p.note }));
   $('agSave').disabled = true;
   const ids = await runSave(items, agMsg);
-  if (ids.length && $('agAnki').checked) {
-    let sent = 0, err = null;
-    for (const id of ids) {
-      const c = await MSClips.get(id).catch(() => null);
-      if (c && c.anki) { sent++; continue; } // already sent by "Send each new clip to Anki"
-      try {
-        const r = await chrome.runtime.sendMessage({ type: 'ankiSend', id });
-        if (r && r.error) throw new Error(r.error);
-        sent++;
-      } catch (e) { err = (e && e.message) || String(e); break; }
-    }
-    agMsg($('agMsg').textContent + (err ? `\nAnki: ${err}` : `\n→ ${sent} added to Anki.`));
-  }
+  if (ids.length && $('agAnki').checked) await sendIdsToAnki(ids, 'agMsg');
   renderPicks();
 };
 

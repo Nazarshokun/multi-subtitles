@@ -113,3 +113,35 @@ function msFade(x, rate) {
   for (let i = 0; i < n; i++) { const g = i / n; x[i] *= g; x[x.length - 1 - i] *= g; }
   return x;
 }
+
+// ---------------------------------------------------------------- episode prep lists
+// One warm-up list per episode (key = the page's video key), in chrome.storage.local as "prep:<key>".
+// Written by the Phrases panel (Claude via your API key) or by Claude Code through the bridge.
+const MS_PREP_KEEP = 40; // episodes kept; the oldest lists are dropped
+
+function msPrepItems(items) {
+  const str = v => String(v == null ? '' : v).trim();
+  return (Array.isArray(items) ? items : []).map(it => ({
+    term: str(it.term).slice(0, 120),
+    forms: (Array.isArray(it.forms) ? it.forms : []).map(str).filter(Boolean).slice(0, 6),
+    lemma: str(it.lemma || it.term).slice(0, 120),
+    meaning: str(it.meaning).slice(0, 300),
+    why: str(it.why).slice(0, 300),
+    start: Number(it.start),
+    end: Number(it.end),
+    example: str(it.example).slice(0, 500),
+    known: !!it.known
+  })).filter(it => it.term && Number.isFinite(it.start) && Number.isFinite(it.end) && it.end > it.start && it.end - it.start < 30);
+}
+
+async function msSavePrep(key, title, items) {
+  const clean = msPrepItems(items);
+  if (!key || !clean.length) throw new Error('Nothing usable in the list.');
+  const all = await chrome.storage.local.get(null);
+  const old = Object.entries(all).filter(([k]) => k.startsWith('prep:') && k !== 'prep:' + key)
+    .sort((a, b) => ((a[1] && a[1].at) || 0) - ((b[1] && b[1].at) || 0));
+  const drop = old.slice(0, Math.max(0, old.length - (MS_PREP_KEEP - 1))).map(([k]) => k);
+  if (drop.length) await chrome.storage.local.remove(drop);
+  await chrome.storage.local.set({ ['prep:' + key]: { key, title: String(title || ''), at: Date.now(), items: clean } });
+  return clean.length;
+}

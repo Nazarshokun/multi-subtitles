@@ -15,6 +15,12 @@ couple of seconds, but only while a tab is being recorded (press ⌥S on the vid
         picks.json: { key, items: [{ start, end, text, note }] }  (start/end in seconds,
         copied from the lines file; a phrase may span several consecutive lines).
 
+    python3 bridge/multisub_bridge.py prep prep.json
+        Gives the extension a warm-up list for the episode (shown under 📚 Prep in the Phrases panel,
+        and underlined in the subtitles while watching).
+        prep.json: { key, title, items: [{ term, forms, lemma, meaning, why, start, end, example }] }
+        (start/end/example copied from one line of the lines file).
+
 Only the Python standard library is used. Nothing listens once the command finishes.
 """
 import argparse
@@ -239,6 +245,21 @@ def cmd_save(bridge, args):
         sys.exit(1)
 
 
+def cmd_prep(bridge, args):
+    with open(args.prep, encoding='utf-8') as f:
+        prep = json.load(f)
+    items = [it for it in (prep.get('items') or []) if isinstance(it, dict)]
+    if not prep.get('key') or not items:
+        fail('prep.json needs a key (copied from the lines file) and at least one item.')
+    job = bridge.submit({'type': 'prep', 'key': prep['key'], 'title': prep.get('title', ''), 'items': items})
+    r = bridge.wait_result(job, timeout=args.timeout, label='sending the warm-up list')
+    if r is None:
+        fail('The extension did not answer. Press ⌥S on the video to start recording, tick "Allow Claude Code" on the clips page, then try again.')
+    if r.get('error'):
+        fail(r['error'])
+    print(json.dumps({'ok': True, 'items': r.get('count'), 'of': len(items)}, ensure_ascii=False))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -249,12 +270,15 @@ def main():
     b.add_argument('picks')
     b.add_argument('--no-anki', action='store_true', help="save the clips but don't send them to Anki")
     b.add_argument('--timeout', type=float, default=60)
+    c = sub.add_parser('prep', help='give the extension a warm-up word list for the episode')
+    c.add_argument('prep')
+    c.add_argument('--timeout', type=float, default=60)
     args = ap.parse_args()
 
     bridge = Bridge()
     httpd = serve(bridge)
     try:
-        (cmd_lines if args.cmd == 'lines' else cmd_save)(bridge, args)
+        {'lines': cmd_lines, 'save': cmd_save, 'prep': cmd_prep}[args.cmd](bridge, args)
     finally:
         httpd.shutdown()
 

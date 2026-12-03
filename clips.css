@@ -134,3 +134,6 @@ body.practicing { overflow: hidden; }
 .practice .meter { flex: 1; max-width: 220px; height: 8px; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; }
 .practice .meter .fill { height: 100%; width: 0; background: #2e9d55; transition: width 60ms linear; }
 .practice .meter .fill.rec { background: var(--accent); }
+.practice .pwave.melody { height: 90px; }
+.practice .srcheck { display: flex; margin: 4px 0; font-size: 13px; }
+.practice .spoken .diff { font-size: 19px; }

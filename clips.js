@@ -62,7 +62,7 @@ function render() {
     if (tr) body.append(el('div', 'tr', tr));
     if (c.note) body.append(el('div', 'note', c.note));
     body.append(el('div', 'src', `${c.title || 'Untitled'} · ${clock(c.vtStart)} · ${c.duration.toFixed(1)} s` +
-      (c.dict ? ` · dictation best ${Math.round(c.dict.best * 100)}%` : '') + (c.shadow ? ` · repeated ${c.shadow.tries}×` : '')));
+      (c.dict ? ` · dictation best ${Math.round(c.dict.best * 100)}%` : '') + (c.shadow ? ` · repeated ${c.shadow.tries}×` + (c.shadow.bestWords != null ? ` (words ${Math.round(c.shadow.bestWords * 100)}%)` : '') : '')));
     body.onclick = () => li.classList.add('revealed');
     const acts = el('div', 'acts');
     const anki = el('button', c.anki ? 'sent' : '', c.anki ? '✓ Anki' : '→ Anki');

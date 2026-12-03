@@ -9,6 +9,7 @@
   <header>
     <div class="top">
       <h1 id="title">Phrases</h1>
+      <button id="prepBtn" type="button" title="Warm-up: the words to learn before watching this episode">📚 Prep</button>
       <button id="agentBtn" type="button" title="Let Claude choose the phrases worth learning in this episode">✨ Auto-pick</button>
       <button id="recBtn" type="button">● Record</button>
     </div>
@@ -36,6 +37,26 @@
       <div id="agActs" class="row" hidden>
         <label class="check"><input type="checkbox" id="agAnki" checked> Send to Anki</label>
         <button id="agSave" type="button" class="primary">Save picked clips</button>
+      </div>
+    </section>
+    <section id="prep" class="agent prep" hidden>
+      <div class="row">
+        <label>Words
+          <select id="prCount"><option>10</option><option selected>15</option><option>20</option></select>
+        </label>
+        <button id="prGo" type="button" class="primary" title="Claude reads the subtitles and lists the words to learn first (uses your API key, at the level set in Auto-pick)">Make warm-up list</button>
+        <button id="prCancel" type="button" hidden>Cancel</button>
+      </div>
+      <p id="prMsg" class="msg"></p>
+      <div id="prHead" class="row" hidden>
+        <span id="prCountInfo" class="muted"></span>
+        <label class="check" title="Test yourself: click a word to see its meaning"><input type="checkbox" id="prHide"> Hide meanings</label>
+      </div>
+      <ul id="prList" class="aglist prlist"></ul>
+      <div id="prActs" class="row" hidden>
+        <label class="check"><input type="checkbox" id="prAnki" checked> Send to Anki</label>
+        <button id="prSave" type="button" title="Save the line of each word you don't know yet as a clip, with the word and its meaning as the note">Save as clips</button>
+        <button id="prClear" type="button" class="link">Delete list</button>
       </div>
     </section>
   </header>
@@ -68,6 +89,7 @@
 
   <script src="clips-db.js"></script>
   <script src="sidepanel.js"></script>
+  <script src="prep.js"></script>
   <script type="module" src="agent.js"></script>
 </body>
 </html>

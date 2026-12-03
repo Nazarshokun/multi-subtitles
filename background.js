@@ -144,6 +144,10 @@ async function bridgeJob(job) {
     if (r.error === 'loading') return { error: 'The subtitles are still loading. Try again in a moment.' };
     return r;
   }
+  if (job.type === 'prep') {
+    // Claude Code's warm-up list for an episode: stored like the panel's own, shown in the Phrases panel.
+    try { return { ok: true, count: await msSavePrep(String(job.key || ''), job.title, job.items) }; } catch (e) { return { error: String((e && e.message) || e) }; }
+  }
   if (job.type === 'ankiCheck') {
     const s = await chrome.storage.sync.get(MS_CLIP_DEFAULTS);
     try { return { ok: true, url: await MSAnki.check(s), deck: s.ankiDeck }; } catch (e) { return { error: String((e && e.message) || e) }; }

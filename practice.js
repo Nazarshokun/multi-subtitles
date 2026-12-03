@@ -254,6 +254,127 @@ const Practice = (() => {
     return { a: Math.max(s0 / rate, f / rate - 0.12), b: Math.min(x.length / rate, l / rate + 0.2), peak };
   }
 
+  // ---------------------------------------------------------------- what you said (speech recognition)
+  // Chrome's built-in speech recognition. It uses the system's default microphone, and Chrome sends
+  // the sound to Google to turn it into text, so it is off until you tick it.
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  const SR_KEY = 'msShadowCheck';
+  const BCP = { it: 'it-IT', en: 'en-US', es: 'es-ES', fr: 'fr-FR', de: 'de-DE', pt: 'pt-PT', nl: 'nl-NL', pl: 'pl-PL',
+    uk: 'uk-UA', ru: 'ru-RU', ja: 'ja-JP', ko: 'ko-KR', zh: 'zh-CN', tr: 'tr-TR', sv: 'sv-SE' };
+  const bcp = l => { l = String(l || ''); return /-/.test(l) ? l : BCP[l.toLowerCase()] || l; };
+  const srLangOk = l => !!l && !/^file:/.test(l);
+
+  // Starts listening; stop() resolves to { text, error } once Chrome has delivered the last words.
+  function listenWords(lang, onLive) {
+    const r = new SR();
+    r.lang = bcp(lang);
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    let finals = '', interim = '', error = null, done;
+    const ended = new Promise(res => { done = res; });
+    r.onresult = e => {
+      interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) finals += ' ' + t; else interim += ' ' + t;
+      }
+      if (onLive) onLive((finals + ' ' + interim).trim());
+    };
+    r.onerror = e => { if (e.error !== 'aborted') error = e.error; };
+    r.onend = () => done();
+    try { r.start(); } catch (e) { error = 'start'; done(); }
+    return {
+      async stop() {
+        try { r.stop(); } catch (e) { /* already stopped */ }
+        await Promise.race([ended, new Promise(res => setTimeout(res, 2500))]);
+        return { text: (finals + ' ' + interim).replace(/\s+/g, ' ').trim(), error };
+      },
+      abort() { try { r.abort(); } catch (e) { /* already stopped */ } }
+    };
+  }
+  const SR_ERRORS = {
+    'no-speech': 'it heard no speech',
+    'not-allowed': 'Chrome did not allow speech recognition',
+    'service-not-allowed': 'Chrome did not allow speech recognition',
+    network: "it couldn't reach Google's speech service (offline?)",
+    'language-not-supported': "Chrome can't recognise this language",
+    'audio-capture': 'no microphone was available to it',
+    start: "it didn't start"
+  };
+
+  // ---------------------------------------------------------------- melody (pitch)
+  // Pitch every 10 ms between a and b (seconds), by autocorrelation on a 12 kHz copy; in semitones
+  // around the speaker's own median, so a low and a high voice can be compared. null = no voice.
+  function pitchTrack(x, rate, a, b) {
+    const step = Math.max(1, Math.round(rate / 12000)), sr = rate / step;
+    const i0 = Math.max(0, Math.floor(a * rate)), i1 = Math.min(x.length, Math.floor(b * rate));
+    const n = Math.max(0, Math.floor((i1 - i0) / step));
+    const y = new Float32Array(n);
+    for (let k = 0; k < n; k++) { let t = 0; for (let j = 0; j < step; j++) t += x[i0 + k * step + j]; y[k] = t / step; }
+    const win = Math.round(sr * 0.04), hop = Math.round(sr * 0.01);
+    const minLag = Math.floor(sr / 400), maxLag = Math.ceil(sr / 70);
+    const starts = [];
+    for (let s0 = 0; s0 + win + maxLag < n; s0 += hop) starts.push(s0);
+    const energy = starts.map(s0 => { let e = 0; for (let i = 0; i < win; i++) e += y[s0 + i] * y[s0 + i]; return e; });
+    const thr = Math.max(...energy, 0) * 0.03;
+    const f = starts.map((s0, k) => {
+      const e0 = energy[k];
+      if (!(e0 > thr) || e0 < 1e-6) return null;
+      const r = new Float32Array(maxLag + 1);
+      let best = 0;
+      for (let lag = minLag; lag <= maxLag; lag++) {
+        let c = 0, e1 = 0;
+        for (let i = 0; i < win; i++) { const v = y[s0 + i + lag]; c += y[s0 + i] * v; e1 += v * v; }
+        r[lag] = c / Math.sqrt(e0 * e1 + 1e-12);
+        if (r[lag] > best) best = r[lag];
+      }
+      if (best < 0.6) return null;
+      // The first strong peak, not a multiple of it (which would read an octave too low).
+      for (let lag = minLag + 1; lag < maxLag; lag++) {
+        if (r[lag] >= best * 0.9 && r[lag] >= r[lag - 1] && r[lag] >= r[lag + 1]) return sr / lag;
+      }
+      return null;
+    });
+    const voiced = f.filter(Boolean).sort((p, q) => p - q);
+    if (voiced.length < 5) return null;
+    const med = voiced[voiced.length >> 1];
+    const st = f.map(v => (v ? Math.max(-12, Math.min(12, 12 * Math.log2(v / med))) : null));
+    // Smooth single-frame jumps (median of 3).
+    return st.map((v, k) => {
+      if (v == null) return null;
+      const w = [st[k - 1], v, st[k + 1]].filter(z => z != null).sort((p, q) => p - q);
+      return w[w.length >> 1];
+    });
+  }
+
+  // Both melodies stretched to the full width, so their shapes line up whatever the speed.
+  function drawMelody(canvas, tracks) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
+    const h = canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    const g = canvas.getContext('2d');
+    g.clearRect(0, 0, w, h);
+    g.strokeStyle = 'rgba(255,255,255,.12)';
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+    for (const [track, color] of tracks) {
+      if (!track || track.length < 2) continue;
+      g.strokeStyle = color;
+      g.lineWidth = 2.5 * dpr;
+      g.lineJoin = g.lineCap = 'round';
+      g.beginPath();
+      let pen = false;
+      track.forEach((v, k) => {
+        if (v == null) { pen = false; return; }
+        const px = (k / (track.length - 1)) * w, py = h / 2 - (v / 12) * (h * 0.45);
+        if (pen) g.lineTo(px, py); else g.moveTo(px, py);
+        pen = true;
+      });
+      g.stroke();
+    }
+  }
+
   // Draws x[a..b] (seconds) so that `secs` seconds fill the canvas: both waves share one time scale.
   function drawWave(canvas, x, rate, a, b, secs, color) {
     const dpr = window.devicePixelRatio || 1;
@@ -686,6 +807,20 @@ const Practice = (() => {
     const cv1 = el('canvas', 'pwave');
     const wl2 = el('div', 'wlabel', 'You');
     const cv2 = el('canvas', 'pwave');
+    const wl3 = el('div', 'wlabel', 'Melody · red: original, blue: you · both stretched to the same length; up = higher voice');
+    const cv3 = el('canvas', 'pwave melody');
+    wl3.hidden = cv3.hidden = true;
+    const spoken = el('div', 'spoken');
+    // Opt-in word check.
+    const srRow = el('label', 'check srcheck');
+    const srBox = el('input');
+    srBox.type = 'checkbox';
+    srBox.checked = !!SR && localStorage.getItem(SR_KEY) === '1';
+    srBox.disabled = !SR || !srLangOk(c.lang);
+    srBox.onchange = () => localStorage.setItem(SR_KEY, srBox.checked ? '1' : '0');
+    srRow.title = !SR ? "This Chrome has no speech recognition." : !srLangOk(c.lang) ? "This clip's language is unknown."
+      : "Chrome's speech recognition writes down what you said and compares it word by word with the sentence. It uses the system's default microphone, and Chrome sends the sound to Google for this.";
+    srRow.append(srBox, ' Check my words (speech recognition; Chrome sends the sound to Google)');
     const cmp = el('div', 'row');
     const mineB = btn('▶ You', '⌥M', () => playMine());
     const bothB = btn('▶ Original, then you', '⌥B', () => both());
@@ -733,12 +868,16 @@ const Practice = (() => {
     back.disabled = S.i === 0;
     nav.append(back, btn('Next →', '→', () => go(S.i + 1)));
 
-    body.append(showT, text, tr, micRow, ctl, wl1, cv1, wl2, cv2, cmp, msgEl, nav);
+    body.append(showT, text, tr, micRow, srRow, ctl, wl1, cv1, wl2, cv2, wl3, cv3, cmp, msgEl, spoken, nav);
 
     // Both sides are compared by their speech only: the clip also holds padding and pauses around it.
     let orig = null;
     c.audio.arrayBuffer().then(buf => {
-      try { orig = msReadWav(buf); orig.span = speechSpan(orig.x, orig.rate, 0); } catch (e) { orig = null; }
+      try {
+        orig = msReadWav(buf);
+        orig.span = speechSpan(orig.x, orig.rate, 0);
+        orig.pitch = pitchTrack(orig.x, orig.rate, orig.span.a, orig.span.b);
+      } catch (e) { orig = null; }
       redraw();
     });
     const origSpeech = () => (orig ? orig.span.b - orig.span.a : c.duration || 0);
@@ -750,6 +889,9 @@ const Practice = (() => {
       if (orig) drawWave(cv1, orig.x, orig.rate, orig.span.a, orig.span.b, secs, '#e50914');
       if (S.mine) drawWave(cv2, S.mine.x, S.mine.rate, S.mine.a, S.mine.b, secs, '#3b82f6');
       else drawWave(cv2, null);
+      const showMelody = !!(S.mine && S.mine.pitch && orig && orig.pitch);
+      wl3.hidden = cv3.hidden = !showMelody;
+      if (showMelody) drawMelody(cv3, [[orig.pitch, '#e50914'], [S.mine.pitch, '#3b82f6']]);
     }
 
     async function both() {
@@ -761,6 +903,7 @@ const Practice = (() => {
     }
     S.both = both;
 
+    let heard = null; // speech recognition while recording
     async function repeatAfter() {
       if (S.rec) { stopRec(); return; }
       if (S.busy) return;
@@ -775,8 +918,14 @@ const Practice = (() => {
         if (!S || S.cur !== c) return;
         repeatB.textContent = '■ Stop';
         say('● Recording… say it now. It stops by itself, or press Enter.');
+        spoken.textContent = '';
+        heard = srBox.checked && !srBox.disabled
+          ? listenWords(c.lang, t => { if (S && S.cur === c) spoken.textContent = '🗣 ' + t; })
+          : null;
         const blob = await record(stream, (c.duration || 3) * 1.6 + 1.2);
         repeatB.textContent = '● Again';
+        const said = heard ? await heard.stop() : null;
+        heard = null;
         if (!S || S.cur !== c) return;
         const buf = await ctx().decodeAudioData(await blob.arrayBuffer());
         const x = buf.getChannelData(0);
@@ -784,7 +933,7 @@ const Practice = (() => {
         const span = speechSpan(x, rate);
         forgetMine();
         const url = URL.createObjectURL(msWav(x.subarray(Math.floor(span.a * rate), Math.ceil(span.b * rate)), rate));
-        S.mine = { x, rate, a: span.a, b: span.b, url };
+        S.mine = { x, rate, a: span.a, b: span.b, url, pitch: span.peak >= 0.01 ? pitchTrack(x, rate, span.a, span.b) : null };
         mineB.disabled = bothB.disabled = false;
         redraw();
         if (span.peak < 0.01) {
@@ -798,8 +947,29 @@ const Practice = (() => {
         say(Math.abs(diff) < 12 ? 'Your speed is close to the original. Listen to both and compare the melody.'
           : diff > 0 ? `You took about ${diff}% longer than the original. Try to keep the words together.`
             : `You were about ${-diff}% faster than the original.`);
+        // Words: what the recognizer heard, compared like a dictation (accents don't count).
+        let wordScore = null;
+        if (said) {
+          spoken.textContent = '';
+          if (said.text) {
+            const r = compare(c.text, said.text, { accents: true });
+            wordScore = r.score;
+            const pct = Math.round(r.score * 100);
+            spoken.append(el('p', 'score ' + (pct >= 90 ? 'good' : pct >= 60 ? 'mid' : 'low'),
+              `Words: ${pct}% · ${r.right} of ${r.total} recognised` + (r.close ? `, ${r.close} nearly` : '')), diffView(r.ops),
+            el('p', 'muted small', `Heard: “${said.text}”. Speech recognition also makes mistakes: a missed word may be the recognizer, not you.`));
+          } else {
+            spoken.append(el('p', 'muted', 'Word check: ' + (SR_ERRORS[said.error] || (said.error ? said.error : 'it heard nothing')) + '.'));
+          }
+        }
         const prev = c.shadow || { tries: 0 };
         c.shadow = { tries: prev.tries + 1, at: Date.now() };
+        if (wordScore != null) {
+          c.shadow.words = wordScore;
+          c.shadow.bestWords = Math.max(prev.bestWords || 0, wordScore);
+          S.words = S.words || new Map();
+          S.words.set(c, wordScore);
+        } else if (prev.bestWords != null) c.shadow.bestWords = prev.bestWords;
         MSClips.update(c.id, { shadow: c.shadow }).catch(() => {});
         if (!S.scores.includes(c)) S.scores.push(c);
         await both();
@@ -807,6 +977,7 @@ const Practice = (() => {
         say('Recording failed: ' + ((e && e.message) || e));
         repeatB.textContent = '● Repeat after it';
       } finally {
+        if (heard) { heard.abort(); heard = null; }
         if (S) S.busy = false;
       }
     }
@@ -857,6 +1028,26 @@ const Practice = (() => {
       }
     } else {
       d.append(el('p', 'score', `Done: you repeated ${S.scores.length} of ${S.order.length} clips.`));
+      if (S.words && S.words.size) {
+        const vals = [...S.words.values()];
+        d.append(el('p', '', `Words recognised: ${Math.round(vals.reduce((a, b) => a + b, 0) / vals.length * 100)}% on average.`));
+        const hard = [...S.words].filter(([, v]) => v < 0.8).sort((a, b) => a[1] - b[1]);
+        if (hard.length) {
+          d.append(el('h2', '', 'Say these again'));
+          const ul = el('ul', 'hard');
+          for (const [c, v] of hard.slice(0, 10)) {
+            const li = el('li', '');
+            const pb = btn('▶', 'Play', () => play(c));
+            pb.className = 'mini';
+            li.append(pb, ` ${Math.round(v * 100)}% · ${clean(c.text)}`);
+            ul.append(li);
+          }
+          d.append(ul, btn(`Shadow these ${hard.length} again`, '', () => {
+            S = { mode: 'shadowing', order: hard.map(([c]) => c), i: 0, scores: [], showText: S.showText, seed: S.seed };
+            show();
+          }, 'primary'));
+        }
+      }
     }
     const row = el('div', 'row');
     row.append(btn('Start again', '', () => open(S.mode)), btn('Back to the clips', '', close));
