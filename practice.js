@@ -4,7 +4,7 @@
 //  - Shadowing: hear a clip, repeat it into the microphone, then play the original and your version
 //    one after the other and compare their shapes. Your recordings stay in this page only.
 // Uses the clips page's helpers (clips.js): $, el, shown, urlOf, stopPlaying, render.
-/* global $, el, shown, urlOf, stopPlaying, render, MSClips, msReadWav */
+/* global $, el, shown, urlOf, stopPlaying, render, MSClips, msReadWav, msWav */
 'use strict';
 
 const Practice = (() => {
@@ -12,8 +12,7 @@ const Practice = (() => {
   const player = new Audio();
   let S = null;     // session: { mode, order, i, scores, cur, mine, rec, showText }
   let mic = null;   // microphone stream, kept while shadowing
-  let actx = null;  // for decoding and playing your recordings
-  let mineSrc = null;
+  let actx = null;  // for decoding your recordings and the beep
 
   // ---------------------------------------------------------------- words and comparison
   const clean = t => String(t || '')
@@ -109,15 +108,18 @@ const Practice = (() => {
   function stopSound() {
     player.pause();
     if (player.onended) player.onended();
-    if (mineSrc) { try { mineSrc.stop(); } catch (e) { /* already stopped */ } mineSrc = null; }
   }
 
-  function play(c, rate = 1) {
+  function play(c, rate = 1) { return playUrl(urlOf(c), rate); }
+
+  let playSeq = 0; // goes up with every new sound, so a sequence can tell it was interrupted
+  function playUrl(url, rate = 1) {
     stopSound();
+    playSeq++;
     return new Promise(resolve => {
       const done = () => { player.onended = player.onerror = null; resolve(); };
       player.onended = player.onerror = done;
-      player.src = urlOf(c);
+      player.src = url;
       player.defaultPlaybackRate = player.playbackRate = rate;
       player.preservesPitch = true;
       player.play().catch(done);
@@ -130,18 +132,15 @@ const Practice = (() => {
     return actx;
   }
 
+  // Your take plays through the same <audio> element as the original, as a WAV of the part with
+  // speech. (An AudioContext can stay tied to the output that was in use before the microphone
+  // opened, e.g. AirPods switching mode, and then plays nothing.)
   function playMine() {
-    stopSound();
     const m = S && S.mine;
-    if (!m) return Promise.resolve();
-    return new Promise(resolve => {
-      const src = ctx().createBufferSource();
-      src.buffer = m.buf;
-      src.connect(ctx().destination);
-      src.onended = () => { if (mineSrc === src) mineSrc = null; resolve(); };
-      mineSrc = src;
-      src.start(0, m.a, m.b - m.a);
-    });
+    return m ? playUrl(m.url) : Promise.resolve();
+  }
+  function forgetMine() {
+    if (S && S.mine) { URL.revokeObjectURL(S.mine.url); S.mine = null; }
   }
 
   function beep() {
@@ -184,15 +183,18 @@ const Practice = (() => {
   function stopRec() { if (S && S.rec && S.rec.state !== 'inactive') S.rec.stop(); }
 
   // Where speech starts and ends in a recording (skips the silence before and after).
+  // The first 0.25 s is skipped: the click of the microphone opening and the end of the beep.
+  const SKIP = 0.25;
   function speechSpan(x, rate) {
+    const s0 = Math.min(x.length - 1, Math.floor(SKIP * rate));
     let peak = 0;
-    for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
+    for (let i = s0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
     const th = Math.max(0.015, peak * 0.12);
-    let f = 0, l = x.length - 1;
+    let f = s0, l = x.length - 1;
     while (f < x.length && Math.abs(x[f]) < th) f++;
     while (l > f && Math.abs(x[l]) < th) l--;
-    if (f >= l) return { a: 0, b: x.length / rate };
-    return { a: Math.max(0, f / rate - 0.12), b: Math.min(x.length / rate, l / rate + 0.2) };
+    if (f >= l) return { a: s0 / rate, b: x.length / rate, peak };
+    return { a: Math.max(s0 / rate, f / rate - 0.12), b: Math.min(x.length / rate, l / rate + 0.2), peak };
   }
 
   // Draws x[a..b] (seconds) so that `secs` seconds fill the canvas: both waves share one time scale.
@@ -250,6 +252,7 @@ const Practice = (() => {
   function close() {
     stopRec();
     stopSound();
+    forgetMine();
     if (mic) { mic.getTracks().forEach(t => t.stop()); mic = null; }
     S = null;
     box.hidden = true;
@@ -350,7 +353,7 @@ const Practice = (() => {
   // ---------------------------------------------------------------- shadowing
   function shadowing(c) {
     S.cur = c;
-    S.mine = null;
+    forgetMine();
     const body = el('div', 'pbody');
     const text = el('div', 'say', clean(c.text));
     const tr = el('div', 'tr', (c.translations || []).map(t => t.text).join('\n'));
@@ -404,8 +407,11 @@ const Practice = (() => {
     }
 
     async function both() {
-      await play(c);
-      if (S && S.cur === c) { await new Promise(r => setTimeout(r, 350)); await playMine(); }
+      const p = play(c), my = playSeq;
+      await p;
+      if (!S || S.cur !== c || playSeq !== my) return;
+      await new Promise(r => setTimeout(r, 350));
+      if (S && S.cur === c && playSeq === my) await playMine();
     }
     S.both = both;
 
@@ -428,10 +434,18 @@ const Practice = (() => {
         if (!S || S.cur !== c) return;
         const buf = await ctx().decodeAudioData(await blob.arrayBuffer());
         const x = buf.getChannelData(0);
-        const span = speechSpan(x, buf.sampleRate);
-        S.mine = { buf, x, rate: buf.sampleRate, a: span.a, b: span.b };
+        const rate = buf.sampleRate;
+        const span = speechSpan(x, rate);
+        forgetMine();
+        const url = URL.createObjectURL(msWav(x.subarray(Math.floor(span.a * rate), Math.ceil(span.b * rate)), rate));
+        S.mine = { x, rate, a: span.a, b: span.b, url };
         mineB.disabled = bothB.disabled = false;
         redraw();
+        if (span.peak < 0.01) {
+          const name = (stream.getAudioTracks()[0] || {}).label || 'the microphone';
+          say(`The recording is silent: “${name}” picked up almost nothing. Check that it is the microphone you speak into (macOS: System Settings → Sound → Input; Chrome: the camera/mic icon in the address bar), then press Again.`);
+          return;
+        }
         const od = c.duration || (orig ? orig.x.length / orig.rate : 0);
         const md = span.b - span.a;
         const diff = od ? Math.round((md / od - 1) * 100) : 0;
