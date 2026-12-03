@@ -5,12 +5,13 @@
 // The list comes from Claude with your API key (button below) or from Claude Code (/episode-prep, via
 // the bridge); both are stored per episode in chrome.storage.local as "prep:<key>" (see clips-db.js).
 // Uses sidepanel.js: $, ask, info, tabId, runSave, fmt, sendIdsToAnki.
-/* global $, ask, info, tabId, runSave, fmt, sendIdsToAnki, msSavePrep */
+/* global $, ask, info, tabId, runSave, fmt, sendIdsToAnki, msSavePrep, busy, stopSaving, CLAUDE_PAD */
 'use strict';
 
 let prep = null;      // { key, title, at, items } of the episode in the panel
 let prepKey = null;
 let prepAbort = null;
+let prepSaving = false; // "Save as clips" is "Stop" meanwhile
 const prepMsg = t => { $('prMsg').textContent = t || ''; };
 const prepStoreKey = k => 'prep:' + k;
 
@@ -167,10 +168,14 @@ $('prSave').onclick = async () => {
     text: it.example,
     note: `${it.term}${it.lemma && it.lemma.toLowerCase() !== it.term.toLowerCase() ? ` (${it.lemma})` : ''} — ${it.meaning}`
   }));
-  $('prSave').disabled = true;
-  const ids = await runSave(items, prepMsg);
+  if (busy) { if (prepSaving) stopSaving(); return; } // the button is "Stop" while saving
+  prepSaving = true;
+  $('prSave').textContent = '■ Stop';
+  $('prMsg').scrollIntoView({ block: 'nearest' });
+  const ids = await runSave(items, prepMsg, CLAUDE_PAD);
+  $('prSave').textContent = 'Save as clips';
+  prepSaving = false;
   if (ids.length && $('prAnki').checked) await sendIdsToAnki(ids, 'prMsg');
-  $('prSave').disabled = false;
 };
 
 // Two clicks, like Delete… on the clips page.

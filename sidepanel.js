@@ -266,13 +266,25 @@ function groups(items) {
   const out = [];
   for (const it of items.slice().sort((x, y) => x.start - y.start)) {
     const g = out[out.length - 1];
-    if (g && it.end - g[0].start <= 90) g.push(it); else out.push([it]);
+    // Together only when they nearly touch: the replay plays everything between them.
+    const prevEnd = g ? Math.max(...g.map(x => x.end)) : -Infinity;
+    if (g && it.start - prevEnd <= 4 && it.end - g[0].start <= 90) g.push(it); else out.push([it]);
   }
   return out;
 }
 
+let saveStopped = false, saveTab = null;
+// Stops a running save after the line being recorded (the video returns to where it was).
+function stopSaving() {
+  if (!busy) return;
+  saveStopped = true;
+  if (saveTab != null) ask({ type: 'cancelSave' }, saveTab);
+}
+
 // Saves the items (one clip each) in groups. Returns the ids of the saved clips.
-async function runSave(items, setText) {
+// pad: extra seconds on both sides (CLAUDE_PAD for lines Claude chose).
+const CLAUDE_PAD = 0.2;
+async function runSave(items, setText, pad) {
   if (!items.length || busy) return [];
   if (!recording) {
     try { await startRecording(); await recRefresh(); } catch (e) {
@@ -281,15 +293,19 @@ async function runSave(items, setText) {
     }
   }
   busy = true;
+  saveStopped = false;
   renderBar();
   const tid = tabId; // every part goes to this tab, even if you switch tabs meanwhile
+  saveTab = tid;
   const gs = groups(items);
   const ids = [];
   let last = null, failed = null;
   for (let k = 0; k < gs.length; k++) {
-    const part = gs.length > 1 ? ` (part ${k + 1} of ${gs.length})` : '';
-    setText(`Saving ${items.length > 1 ? items.length + ' clips' : ''}${part}…\nThe video may jump back to record, then returns.`);
-    const r = await ask({ type: 'saveItems', items: gs[k] }, tid);
+    if (saveStopped) { failed = 'stopped.'; break; }
+    const part = gs.length > 1 ? `${k + 1} of ${gs.length}` : '';
+    setText(`Saving ${items.length > 1 ? items.length + ' clips' : ''}${part ? ` (part ${part})` : ''}…\nThe video jumps to each line to record it, then returns.`);
+    const r = await ask({ type: 'saveItems', items: gs[k], part, pad: pad || 0 }, tid);
+    if (saveStopped) { for (const x of (r && r.results) || []) if (x.ok) ids.push(x.id); failed = 'stopped.'; break; }
     if (!r) { failed = 'No answer from the page. Reload the tab and try again.'; break; }
     if (r.error) { failed = r.error; break; }
     const ok = (r.results || []).filter(x => x.ok);
@@ -298,7 +314,9 @@ async function runSave(items, setText) {
     if (!ok.length) { failed = String(r.message || 'nothing was recorded.').replace(/^Not saved:\s*/, ''); break; }
   }
   busy = false;
-  if (failed) setText((ids.length ? `Saved ${ids.length} of ${items.length}. ` : '') + 'Not saved: ' + failed);
+  saveTab = null;
+  if (failed === 'stopped.') setText(`Stopped. Saved ${ids.length} of ${items.length} clips.`);
+  else if (failed) setText((ids.length ? `Saved ${ids.length} of ${items.length}. ` : '') + 'Not saved: ' + failed);
   else setText(gs.length === 1 && last && last.message ? last.message : `✓ Saved ${ids.length} of ${items.length} clips.`);
   if (ids.length) { await loadSaved(); renderLines(); }
   renderBar();
@@ -315,6 +333,7 @@ $('search').addEventListener('input', renderLines);
 let agPicks = [];     // [{ first, last, why, note, on }]
 let agFor = null;     // { tabId, key }: the video the picks belong to
 let agAbort = null;
+let agSaving = false; // the save button is "Stop" meanwhile
 const agMsg = t => { $('agMsg').textContent = t || ''; };
 
 async function agentSettings() {
@@ -375,8 +394,8 @@ function renderPicks() {
   }
   const n = agPicks.filter(p => p.on).length;
   $('agActs').hidden = !agPicks.length;
-  $('agSave').textContent = `Save ${n} picked clip${n === 1 ? '' : 's'}`;
-  $('agSave').disabled = !n || busy || !picksHere();
+  $('agSave').textContent = agSaving ? '■ Stop' : `Save ${n} picked clip${n === 1 ? '' : 's'}`;
+  $('agSave').disabled = agSaving ? false : !n || busy || !picksHere();
   $('agSave').title = picksHere() ? '' : `These picks are for “${agFor && agFor.title}”. Go back to that video to save them.`;
 }
 
@@ -460,8 +479,12 @@ $('agSave').onclick = async () => {
   }
   const chosen = agPicks.filter(p => p.on);
   const items = chosen.map(p => ({ start: p.start, end: p.end, text: p.text, note: p.note }));
-  $('agSave').disabled = true;
-  const ids = await runSave(items, agMsg);
+  if (busy) { if (agSaving) stopSaving(); return; } // the button is "Stop" while saving
+  agSaving = true;
+  renderPicks();
+  const ids = await runSave(items, agMsg, CLAUDE_PAD);
+  agSaving = false;
+  renderPicks();
   if (ids.length && $('agAnki').checked) await sendIdsToAnki(ids, 'agMsg');
   renderPicks();
 };

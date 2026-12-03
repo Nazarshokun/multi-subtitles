@@ -4,6 +4,8 @@
 //    and passes saved clips on to Anki when that is switched on.
 /* global MSClips, MSAnki, MS_CLIP_DEFAULTS */
 importScripts('clips-db.js', 'anki.js');
+// Extra seconds before and after lines Claude chose, so a word at the edge isn't cut off.
+const CLAUDE_PAD = 0.2;
 
 // Only Netflix subtitle servers are allowed, so a web page cannot use the extension to fetch other addresses.
 const ALLOWED_HOST = /(^|\.)nflxvideo\.net$/i;
@@ -156,7 +158,7 @@ async function bridgeJob(job) {
     const now = await ask({ type: 'now' });
     if (!now || now.error) return { error: (now && now.error) || 'The page did not answer.' };
     if (job.key && now.key !== job.key) return { error: 'A different video is playing now than the one the phrases were picked from.' };
-    const r = await ask({ type: 'saveItems', items: job.items || [], noAnki: !job.anki });
+    const r = await ask({ type: 'saveItems', items: job.items || [], noAnki: !job.anki, pad: CLAUDE_PAD });
     if (!r || r.error) return r || { error: 'The page did not answer.' };
     const s = await chrome.storage.sync.get(MS_CLIP_DEFAULTS);
     if (job.anki) {

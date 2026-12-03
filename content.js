@@ -720,14 +720,19 @@
     await sleep(60);
     while ((v.seeking || Math.abs(v.currentTime - t) > 1) && Date.now() < until) await sleep(50);
   }
+  let cancelSave = false; // the Phrases panel's Stop
   async function playUntil(v, t, maxMs) {
     if (v.paused) await control('play');
     const limit = Date.now() + maxMs;
-    let started = false;
+    let started = false, lastT = v.currentTime, moved = Date.now(), nudged = false;
     while (v.currentTime < t && Date.now() < limit) {
+      if (cancelSave) return false;
       sample(v);
       if (!v.paused) started = true;
       else if (started) return false; // paused by the viewer
+      if (Math.abs(v.currentTime - lastT) > 0.01) { lastT = v.currentTime; moved = Date.now(); }
+      else if (Date.now() - moved > 5000 && !nudged) { nudged = true; await control('play'); } // stuck buffering: ask once more
+      else if (Date.now() - moved > 12000) return false; // still stuck: give up on this part
       await sleep(80);
     }
     sample(v);
@@ -747,8 +752,9 @@
       .filter(x => x.text);
   }
 
-  async function sendCut(g, item, sels, noAnki) {
-    const padB = settings.clipPadBefore / 1000, padA = settings.clipPadAfter / 1000;
+  // extra: seconds added on both sides for lines Claude chose (its times can clip a word).
+  async function sendCut(g, item, sels, noAnki, extra) {
+    const padB = settings.clipPadBefore / 1000 + (extra || 0), padA = settings.clipPadAfter / 1000 + (extra || 0);
     const off = g.offSum / g.n + settings.clipShift;
     const s = Math.max(item.start - padB, g.vt0), e = Math.min(item.end + padA, g.vt1);
     const clip = {
@@ -775,6 +781,7 @@
   // through recently; otherwise jumps back, plays them once to record them, and returns to where you were.
   async function saveItems(items, opts) {
     opts = opts || {};
+    const extra = Math.max(0, Math.min(1, Number(opts.pad) || 0));
     const v = getVideo(true);
     if (!v) return { error: 'No video on this page.' };
     if (saving) return { error: 'Still saving the previous clip.' };
@@ -783,15 +790,16 @@
     if (!items.length) return { error: 'Nothing to save.' };
     // The span to record, padded but kept inside the video (else its first and last lines could never be covered).
     const span = list => {
-      const padB = settings.clipPadBefore / 1000, padA = settings.clipPadAfter / 1000;
+      const padB = settings.clipPadBefore / 1000 + extra, padA = settings.clipPadAfter / 1000 + extra;
       const end = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Infinity;
       return [Math.max(0, Math.min(...list.map(i => i.start)) - padB), Math.min(end, Math.max(...list.map(i => i.end)) + padA)];
     };
     const [s, e] = span(items);
     if (e - s > 100) return { error: 'That is more than 100 seconds of video. Pick fewer lines.' };
-    const label = items.length === 1 ? short(items[0].text) : `${items.length} lines`;
+    const label = (items.length === 1 ? short(items[0].text) : `${items.length} lines`) + (opts.part ? ` · part ${opts.part}` : '');
 
     saving = true;
+    cancelSave = false;
     let back = null;
     try {
       sample(v);
@@ -810,7 +818,7 @@
       const results = items.map(() => null);
       if (g) {
         for (let i = 0; i < items.length; i++) {
-          const r = await sendCut(g, items[i], sels, opts.noAnki);
+          const r = await sendCut(g, items[i], sels, opts.noAnki, extra);
           if (r.error !== 'tooEarly') results[i] = r;
         }
       }
@@ -825,9 +833,9 @@
         await seekTo(v, back.t).catch(() => {});
         if (back.paused) await control('pause');
         back = null;
-        const why = !ok ? 'Replay stopped before the end, so nothing was saved.' : !g2 ? 'The video stalled while replaying. Try again.' : null;
+        const why = !ok ? (cancelSave ? 'stopped.' : 'Replay stopped before the end (paused or stuck loading), so nothing was saved.') : !g2 ? 'The video stalled while replaying. Try again.' : null;
         if (why && need.length === items.length) return { error: why };
-        for (const i of need) results[i] = g2 ? await sendCut(g2, items[i], sels, opts.noAnki) : { error: why };
+        for (const i of need) results[i] = g2 ? await sendCut(g2, items[i], sels, opts.noAnki, extra) : { error: why };
       } else if (need.length === items.length) {
         return { error: 'The line has to play through without pausing or skipping. Play it again, then save.' };
       } else {
@@ -913,7 +921,8 @@
     let p;
     if (msg.type === 'lines') p = Promise.resolve(linesInfo());
     else if (msg.type === 'now') { const v = getVideo(); p = Promise.resolve({ time: v.currentTime, paused: v.paused, key: currentKey() || location.href, saving }); }
-    else if (msg.type === 'saveItems') p = saveItems(msg.items || [], { noAnki: !!msg.noAnki });
+    else if (msg.type === 'saveItems') p = saveItems(msg.items || [], { noAnki: !!msg.noAnki, part: msg.part ? String(msg.part) : '', pad: msg.pad });
+    else if (msg.type === 'cancelSave') { if (!saving) return; cancelSave = true; p = Promise.resolve({ ok: true }); }
     else if (msg.type === 'preview') p = preview(msg.start, msg.end);
     else if (msg.type === 'jump') p = seekTo(getVideo(), Math.max(0, msg.time)).then(() => control('play')).then(() => ({ ok: true }));
     else return;
