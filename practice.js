@@ -4,7 +4,7 @@
 //  - Shadowing: hear a clip, repeat it into the microphone, then play the original and your version
 //    one after the other and compare their shapes. Your recordings stay in this page only.
 // Uses the clips page's helpers (clips.js): $, el, shown, urlOf, stopPlaying, render.
-/* global $, el, shown, urlOf, stopPlaying, render, MSClips, msReadWav, msWav, trimChanges, storeClip, closeEditor */
+/* global $, el, shown, urlOf, stopPlaying, render, MSClips, msReadWav, msWav, trimChanges, storeClip, closeEditor, MSVoice */
 'use strict';
 
 const Practice = (() => {
@@ -303,52 +303,8 @@ const Practice = (() => {
     start: "it didn't start"
   };
 
-  // ---------------------------------------------------------------- melody (pitch)
-  // Pitch every 10 ms between a and b (seconds), by autocorrelation on a 12 kHz copy; in semitones
-  // around the speaker's own median, so a low and a high voice can be compared. null = no voice.
-  function pitchTrack(x, rate, a, b) {
-    const step = Math.max(1, Math.round(rate / 12000)), sr = rate / step;
-    const i0 = Math.max(0, Math.floor(a * rate)), i1 = Math.min(x.length, Math.floor(b * rate));
-    const n = Math.max(0, Math.floor((i1 - i0) / step));
-    const y = new Float32Array(n);
-    for (let k = 0; k < n; k++) { let t = 0; for (let j = 0; j < step; j++) t += x[i0 + k * step + j]; y[k] = t / step; }
-    const win = Math.round(sr * 0.04), hop = Math.round(sr * 0.01);
-    const minLag = Math.floor(sr / 400), maxLag = Math.ceil(sr / 70);
-    const starts = [];
-    for (let s0 = 0; s0 + win + maxLag < n; s0 += hop) starts.push(s0);
-    const energy = starts.map(s0 => { let e = 0; for (let i = 0; i < win; i++) e += y[s0 + i] * y[s0 + i]; return e; });
-    const thr = Math.max(...energy, 0) * 0.03;
-    const f = starts.map((s0, k) => {
-      const e0 = energy[k];
-      if (!(e0 > thr) || e0 < 1e-6) return null;
-      const r = new Float32Array(maxLag + 1);
-      let best = 0;
-      for (let lag = minLag; lag <= maxLag; lag++) {
-        let c = 0, e1 = 0;
-        for (let i = 0; i < win; i++) { const v = y[s0 + i + lag]; c += y[s0 + i] * v; e1 += v * v; }
-        r[lag] = c / Math.sqrt(e0 * e1 + 1e-12);
-        if (r[lag] > best) best = r[lag];
-      }
-      if (best < 0.6) return null;
-      // The first strong peak, not a multiple of it (which would read an octave too low).
-      for (let lag = minLag + 1; lag < maxLag; lag++) {
-        if (r[lag] >= best * 0.9 && r[lag] >= r[lag - 1] && r[lag] >= r[lag + 1]) return sr / lag;
-      }
-      return null;
-    });
-    const voiced = f.filter(Boolean).sort((p, q) => p - q);
-    if (voiced.length < 5) return null;
-    const med = voiced[voiced.length >> 1];
-    const st = f.map(v => (v ? Math.max(-12, Math.min(12, 12 * Math.log2(v / med))) : null));
-    // Smooth single-frame jumps (median of 3).
-    return st.map((v, k) => {
-      if (v == null) return null;
-      const w = [st[k - 1], v, st[k + 1]].filter(z => z != null).sort((p, q) => p - q);
-      return w[w.length >> 1];
-    });
-  }
-
-  // Both melodies stretched to the full width, so their shapes line up whatever the speed.
+  // ---------------------------------------------------------------- melody (pitch: see voice.js)
+  // Pitch lines that share one timeline (the speaker's, yours lined up onto it), across the full width.
   function drawMelody(canvas, tracks) {
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
@@ -949,12 +905,75 @@ const Practice = (() => {
   }
 
   // ---------------------------------------------------------------- shadowing
+  // ---------------------------------------------------------------- shadowing
+  // A wave you can click (play from there) or drag over (play that part on a loop; a click on it
+  // stops the loop). A moving line shows where the sound is while it plays; spots can be shaded.
+  function waveView(canvas, color, onPick) {
+    const dpr = () => window.devicePixelRatio || 1;
+    const W = { canvas, x: null, rate: 1, a: 0, b: 0, secs: 1, base: 0, url: null, shades: [], img: null, sel: null, at: null };
+    W.len = () => Math.max(0, W.b - W.a);
+    W.set = o => { Object.assign(W, o); W.paint(); };
+    W.paint = () => {
+      drawWave(canvas, W.x, W.rate, W.a, W.b, W.secs, color);
+      const g = canvas.getContext('2d'), w = canvas.width, h = canvas.height;
+      if (W.x) {
+        for (const s of W.shades) {
+          const x0 = (s.from - W.a) / W.secs * w, x1 = (s.to - W.a) / W.secs * w;
+          g.fillStyle = s.color;
+          g.fillRect(x0, 0, Math.max(3 * dpr(), x1 - x0), h);
+        }
+      }
+      W.img = w > 1 && h > 1 ? g.getImageData(0, 0, w, h) : null;
+      W.over(W.at);
+    };
+    W.over = at => {
+      W.at = at;
+      if (!W.img) return;
+      const g = canvas.getContext('2d'), w = canvas.width, h = canvas.height, X = t => t / W.secs * w;
+      g.putImageData(W.img, 0, 0);
+      if (W.sel) { g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(X(W.sel[0]), 0, X(W.sel[1]) - X(W.sel[0]), h); }
+      if (at != null) { g.fillStyle = '#ffd24a'; g.fillRect(Math.round(X(at)), 0, 2 * dpr(), h); }
+    };
+    const offAt = e => {
+      const r = canvas.getBoundingClientRect();
+      return Math.max(0, Math.min(W.len(), (e.clientX - r.left) / r.width * W.secs));
+    };
+    let down = null;
+    canvas.addEventListener('pointerdown', e => {
+      if (!W.url || !W.x) return;
+      down = { x: e.clientX, off: offAt(e), drag: false };
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!down) return;
+      if (!down.drag && Math.abs(e.clientX - down.x) < 6) return;
+      down.drag = true;
+      const o = offAt(e);
+      W.sel = [Math.min(down.off, o), Math.max(down.off, o)];
+      W.over(W.at);
+    });
+    canvas.addEventListener('pointerup', () => {
+      if (!down) return;
+      const d = down;
+      down = null;
+      if (d.drag && W.sel && W.sel[1] - W.sel[0] >= 0.15) onPick(W, 'loop', W.sel[0], W.sel[1]);
+      else { if (d.drag) { W.sel = null; W.over(W.at); } onPick(W, 'from', d.off); }
+    });
+    canvas.addEventListener('pointercancel', () => { down = null; });
+    canvas.classList.add('click');
+    canvas.title = 'Click: play from here · Drag over a part: play it on a loop (click to stop)';
+    return W;
+  }
+
+  const SHADE_PAUSE = 'rgba(255, 159, 64, .32)', SHADE_SLOW = 'rgba(255, 210, 74, .22)';
+
   function shadowing(c) {
     S.cur = c;
-    S.trimKey = S.toggleTrim = S.trimForget = S.trimRedraw = null;
+    S.trimKey = S.toggleTrim = S.trimForget = S.trimRedraw = S.redraw = S.loop = null;
     const view = S.view = {};
+    const here = () => !!S && S.view === view; // still showing this clip
     forgetMine();
-    const body = el('div', 'pbody');
+    const body = el('div', 'pbody shadow');
     const text = el('div', 'say', clean(c.text));
     const tr = el('div', 'tr', (c.translations || []).map(t => t.text).join('\n'));
     const showT = el('label', 'check');
@@ -965,18 +984,33 @@ const Practice = (() => {
     showT.append(cb, ' Show the text');
     text.hidden = tr.hidden = !S.showText;
 
-    const ctl = el('div', 'row');
-    const repeatB = btn('● Repeat after it', 'Plays the clip, beeps, then records you (Enter). Enter again stops.', () => repeatAfter(), 'primary');
-    const trimB = btn('✂ Trim', 'Cut the start or end of this clip here (⌥T). Saves the clip and updates its Anki card.', () => toggleTrim());
-    ctl.append(
-      btn('▶ Original', '⌥P', () => play(c)),
-      btn('🐢 0.75×', '⌥L', () => play(c, 0.75)),
-      repeatB,
-      trimB
+    // ---- the buttons, in a bar that stays at the bottom of the window
+    const keyBtn = (label, key, title, fn, cls) => {
+      const b = btn('', title, fn, cls);
+      b.addEventListener('mousedown', e => e.preventDefault()); // a click leaves the focus where it was: Enter stays "repeat"
+      b.append(el('span', 'lb', label));
+      if (key) b.append(el('kbd', '', key));
+      return b;
+    };
+    const setLb = (b, t) => { b.querySelector('.lb').textContent = t; };
+    const repeatB = keyBtn('● Repeat after it', '⏎', 'Plays the clip, beeps, then records you. Enter again stops.', () => repeatAfter(), 'primary');
+    const mineB = keyBtn('▶ You', '⌥M', 'Play your take', () => playMine());
+    const bothB = keyBtn('▶ Both', '⌥B', 'The original, then you', () => both());
+    const trimB = keyBtn('✂ Trim', '⌥T', 'Cut the start or end of this clip here. Saves the clip and updates its Anki card.', () => toggleTrim());
+    const back = keyBtn('←', '', 'Previous clip (←)', () => go(S.i - 1));
+    back.disabled = S.i === 0;
+    mineB.disabled = bothB.disabled = true;
+    const pbar = el('div', 'pbar');
+    pbar.append(
+      keyBtn('▶ Original', '⌥P', 'Play the clip', () => play(c)),
+      keyBtn('🐢 0.75×', '⌥L', 'Play it slower', () => play(c, 0.75)),
+      repeatB, mineB, bothB, trimB, el('span', 'sp'), back,
+      keyBtn('Next →', '', 'Next clip (→)', () => go(S.i + 1))
     );
+
+    // ---- trim
     const trimHold = el('div', '');
     let trim = null;
-    const here = () => !!S && S.view === view; // still showing this clip
     function closeTrim() {
       if (trim) trim.forget();
       trim = null;
@@ -990,11 +1024,12 @@ const Practice = (() => {
     async function toggleTrim() {
       if (trim) { closeTrim(); return; }
       if (S.busy) { say('Finish the recording first, then trim.'); return; }
+      endLoop();
       stopSound();
       trim = trimmer(c, note => {
         if (!here()) return; // you moved on while it saved: the clip is saved all the same
         closeTrim();
-        loadOrig();
+        loadOrig().then(() => { if (here() && S.mine && S.mine.U) evaluate(); });
         say(note + ' Practise it again: ● Repeat after it.');
       }, closeTrim);
       trimHold.append(trim.box);
@@ -1007,15 +1042,40 @@ const Practice = (() => {
     S.toggleTrim = toggleTrim;
     S.trimForget = () => { if (trim) trim.forget(); };
 
+    // ---- waves and melody
     const wl1 = el('div', 'wlabel', 'Original');
     const cv1 = el('canvas', 'pwave');
     const wl2 = el('div', 'wlabel', 'You');
     const cv2 = el('canvas', 'pwave');
-    const wl3 = el('div', 'wlabel', 'Melody · red: original, blue: you · both stretched to the same length; up = higher voice');
+    const wl3 = el('div', 'wlabel', 'Melody · red: the speaker, blue: you, lined up syllable by syllable · higher = higher voice');
     const cv3 = el('canvas', 'pwave melody');
     wl3.hidden = cv3.hidden = true;
-    const spoken = el('div', 'spoken');
-    // Opt-in word check.
+    const w1 = waveView(cv1, '#e50914', pick);
+    const w2 = waveView(cv2, '#3b82f6', pick);
+    function endLoop() {
+      const L = S && S.loop;
+      if (!L) return;
+      S.loop = null;
+      L.W.sel = null;
+      L.W.over(L.W.at);
+    }
+    function pick(W, kind, s, e) {
+      if (!here() || S.busy) return;
+      if (kind === 'from' && S.loop && S.loop.W === W) { endLoop(); stopSound(); return; } // a click stops the loop
+      if (kind === 'from') { playUrl(W.url, 1, W.base + s); return; }
+      endLoop(); // the other wave may have had one
+      playUrl(W.url, 1, W.base + s);
+      S.loop = { seq: playSeq, W, start: W.base + s, end: W.base + e };
+      W.sel = [s, e];
+      W.over(W.at);
+    }
+
+    // ---- results of the last try
+    const spoken = el('div', 'spoken'); // what the recognizer hears, while you speak
+    const card = el('div', 'rcard');
+    card.hidden = true;
+
+    // ---- opt-in word check, and the microphone with a live level
     const srRow = el('label', 'check srcheck');
     const srBox = el('input');
     srBox.type = 'checkbox';
@@ -1024,22 +1084,15 @@ const Practice = (() => {
     srBox.onchange = () => localStorage.setItem(SR_KEY, srBox.checked ? '1' : '0');
     srRow.title = !SR ? "This Chrome has no speech recognition." : !srLangOk(c.lang) ? "This clip's language is unknown."
       : "Chrome's speech recognition writes down what you said and compares it word by word with the sentence. It uses the system's default microphone, and Chrome sends the sound to Google for this.";
-    srRow.append(srBox, ' Check my words (speech recognition; Chrome sends the sound to Google)');
-    const cmp = el('div', 'row');
-    const mineB = btn('▶ You', '⌥M', () => playMine());
-    const bothB = btn('▶ Original, then you', '⌥B', () => both());
-    mineB.disabled = bothB.disabled = true;
-    cmp.append(mineB, bothB);
+    srRow.append(srBox, ' Check my words (Chrome sends the sound to Google)');
     msgEl = el('p', 'muted pmsg', 'Press Enter (or ● Repeat after it): you hear the clip, then a beep. Say it the same way, with the same speed and melody.');
-
-    // Microphone: which one, and a live level so you can see it hears you before recording.
     const micRow = el('div', 'row microw');
     const micSel = el('select');
     micSel.title = 'Microphone';
     const bar = el('div', 'meter'), fill = el('div', 'fill');
     bar.title = 'Microphone level: it should move when you speak';
     bar.append(fill);
-    micRow.append(el('span', 'muted', '🎙'), micSel, bar);
+    micRow.append(el('span', 'muted', '🎙'), micSel, bar, srRow);
     micSel.onchange = async () => {
       if (S.rec) stopRec();
       localStorage.setItem(MIC_KEY, micSel.value);
@@ -1056,7 +1109,7 @@ const Practice = (() => {
     getMic().then(m => { if (m) fillMics(micSel); });
     let quiet = 0, held = 0;
     (function tick() {
-      if (!S || S.view !== view) return;
+      if (!here()) return;
       const lv = micLevel();
       held = Math.max(lv, held * 0.93); // falls back slowly, so short sounds stay visible
       fill.style.width = Math.min(100, Math.sqrt(held) * 140) + '%';
@@ -1064,15 +1117,27 @@ const Practice = (() => {
       // Two seconds of recording with nothing at all: say so straight away.
       quiet = S.rec && lv < 0.003 ? quiet + 1 : 0;
       if (quiet === 120) say('● Recording, but the microphone hears nothing. ' + SILENT_HELP);
+      // Moving lines on the waves, and the loop.
+      for (const W of [w1, w2]) {
+        let at = null;
+        if (W.url && !player.paused && player.src === W.url) {
+          const t = player.currentTime - W.base;
+          if (t >= -0.05 && t <= W.len() + 0.1) at = Math.max(0, Math.min(W.len(), t));
+        }
+        if (at !== W.at) W.over(at);
+      }
+      const L = S.loop;
+      if (L) {
+        if (playSeq !== L.seq) endLoop();
+        else if (player.currentTime >= L.end || player.ended) {
+          player.currentTime = L.start;
+          if (player.paused) player.play().catch(() => {});
+        }
+      }
       requestAnimationFrame(tick);
     })();
 
-    const nav = el('div', 'row');
-    const back = btn('← Previous', '←', () => go(S.i - 1));
-    back.disabled = S.i === 0;
-    nav.append(back, btn('Next →', '→', () => go(S.i + 1)));
-
-    body.append(showT, text, tr, micRow, srRow, ctl, trimHold, wl1, cv1, wl2, cv2, wl3, cv3, cmp, msgEl, spoken, nav);
+    body.append(showT, text, tr, micRow, msgEl, spoken, card, trimHold, wl1, cv1, wl2, cv2, wl3, cv3, pbar);
 
     // Both sides are compared by their speech only: the clip also holds padding and pauses around it.
     let orig = null;
@@ -1083,7 +1148,7 @@ const Practice = (() => {
         try {
           orig = msReadWav(buf);
           orig.span = speechSpan(orig.x, orig.rate, 0);
-          orig.pitch = pitchTrack(orig.x, orig.rate, orig.span.a, orig.span.b);
+          orig.O = MSVoice.analyse(orig.x, orig.rate, orig.span.a, orig.span.b);
         } catch (e) { orig = null; }
         redraw();
       });
@@ -1091,24 +1156,114 @@ const Practice = (() => {
     loadOrig();
     const origSpeech = () => (orig ? orig.span.b - orig.span.a : c.duration || 0);
     function redraw() {
-      if (!S || S.cur !== c) return;
+      if (!here()) return;
       const od = origSpeech();
       const md = S.mine ? S.mine.b - S.mine.a : 0;
       const secs = Math.max(od, md, 0.5);
-      if (orig) drawWave(cv1, orig.x, orig.rate, orig.span.a, orig.span.b, secs, '#e50914');
-      if (S.mine) drawWave(cv2, S.mine.x, S.mine.rate, S.mine.a, S.mine.b, secs, '#3b82f6');
-      else drawWave(cv2, null);
-      const showMelody = !!(S.mine && S.mine.pitch && orig && orig.pitch);
+      const res = S.mine && S.mine.res;
+      const spots = (res && res.spots) || [];
+      if (orig) {
+        w1.set({
+          x: orig.x, rate: orig.rate, a: orig.span.a, b: orig.span.b, secs, base: orig.span.a, url: urlOf(c),
+          shades: spots.map(p => ({ from: p.oFrom, to: p.oTo, color: p.kind === 'pause' ? SHADE_PAUSE : SHADE_SLOW }))
+        });
+      }
+      if (S.mine) {
+        w2.set({
+          x: S.mine.x, rate: S.mine.rate, a: S.mine.a, b: S.mine.b, secs, base: 0, url: S.mine.url,
+          shades: spots.map(p => ({ from: p.uFrom, to: p.uTo, color: p.kind === 'pause' ? SHADE_PAUSE : SHADE_SLOW }))
+        });
+      } else {
+        w2.set({ x: null, url: null, shades: [], sel: null });
+      }
+      const showMelody = !!(res && res.u && orig && orig.O && orig.O.st && res.u.some(v => v != null));
       wl3.hidden = cv3.hidden = !showMelody;
-      if (showMelody) drawMelody(cv3, [[orig.pitch, '#e50914'], [S.mine.pitch, '#3b82f6']]);
+      if (showMelody) drawMelody(cv3, [[orig.O.st, '#e50914'], [res.u, '#3b82f6']]);
+    }
+    S.redraw = redraw;
+
+    // Compares your last take with the speaker and fills the results card.
+    function evaluate() {
+      const m = S.mine;
+      if (!m || !here()) return;
+      const od = origSpeech(), md = m.b - m.a;
+      m.speed = od ? Math.round((md / od - 1) * 100) : 0;
+      m.res = orig && orig.O && m.U ? MSVoice.compare(orig.O, m.U, words(c.text)) : null;
+      showCard();
+      redraw();
+    }
+
+    const metric = (value, label, cls, title) => {
+      const d = el('div', 'metric ' + cls);
+      if (title) d.title = title;
+      d.append(el('span', 'v', value), el('span', 'k', label));
+      return d;
+    };
+    function showCard() {
+      const m = S.mine;
+      card.textContent = '';
+      card.hidden = !m;
+      if (!m) return;
+      const row = el('div', 'metrics');
+      const w = m.words;
+      if (w && w.text) {
+        const pct = Math.round(w.r.score * 100);
+        row.append(metric(pct + '%', 'Words', pct >= 90 ? 'good' : pct >= 60 ? 'mid' : 'low',
+          `${w.r.right} of ${w.r.total} words recognised` + (w.r.close ? `, ${w.r.close} nearly` : '')));
+      }
+      const d = m.speed;
+      row.append(metric(Math.abs(d) < 12 ? '✓' : (d > 0 ? '+' : '−') + Math.abs(d) + '%',
+        Math.abs(d) < 12 ? 'Speed like the speaker' : d > 0 ? 'Slower' : 'Faster',
+        Math.abs(d) < 12 ? 'good' : Math.abs(d) < 30 ? 'mid' : 'low',
+        'How long your speech took compared with the speaker\'s (silence before and after left out)'));
+      const res = m.res;
+      if (res && res.melody != null) {
+        const pct = Math.round(res.melody * 100);
+        row.append(metric(pct + '%', 'Melody', pct >= 75 ? 'good' : pct >= 50 ? 'mid' : 'low',
+          'How closely your voice rises and falls with the speaker\'s, syllable by syllable'));
+      } else {
+        row.append(metric('—', 'Melody', 'none', 'Not enough voice in one of the recordings to compare the melody'));
+      }
+      card.append(row);
+
+      // What to change: where you paused or slowed down, then the melody.
+      const tips = [];
+      const near = ws => (ws && ws.length ? ` near “${ws.join(' ')}”` : '');
+      for (const p of ((res && res.spots) || []).slice(0, 2)) {
+        if (p.kind === 'pause') {
+          tips.push(['pause', `⏸ You paused ${p.extra.toFixed(1)} s${near(p.words)}` +
+            (p.oLen >= 0.1 ? `, where the speaker pauses only ${p.oLen.toFixed(1)} s.` : ', where the speaker goes straight on.')]);
+        } else {
+          tips.push(['slow', `🐢 Slowest${near(p.words)}: ${p.ratio.toFixed(1)}× the speaker's time.`]);
+        }
+      }
+      if (!tips.length) {
+        tips.push(['', Math.abs(d) < 12 ? 'Your speed is close to the speaker\'s.'
+          : d > 0 ? `You took about ${d}% longer. Try to keep the words together.` : `You were about ${-d}% faster than the speaker.`]);
+      } else {
+        tips.push(['muted', 'Shaded on the waves: click there to hear it, or drag over it to loop it.']);
+      }
+      if (res && res.melody != null) {
+        tips.push(['', res.melody >= 0.75 ? 'Your melody follows the speaker\'s.'
+          : 'Melody: where the blue line leaves the red one, your voice goes up or down differently. Click the original wave there to hear it.']);
+      }
+      for (const [cls, t] of tips) card.append(el('p', 'tip ' + cls, t));
+      if (w) {
+        if (w.text) {
+          card.append(diffView(w.r.ops),
+            el('p', 'muted small', `Heard: “${w.text}”. Speech recognition also makes mistakes: a missed word may be the recognizer, not you.`));
+        } else {
+          card.append(el('p', 'muted small', 'Word check: ' + (SR_ERRORS[w.error] || (w.error ? w.error : 'it heard nothing')) + '.'));
+        }
+      }
     }
 
     async function both() {
       const p = play(c), my = playSeq;
       await p;
-      if (!S || S.cur !== c || playSeq !== my) return;
+      if (!here() || playSeq !== my) return;
       await new Promise(r => setTimeout(r, 350));
-      if (S && S.cur === c && playSeq === my) await playMine();
+      if (here() && playSeq === my) await playMine();
     }
     S.both = both;
 
@@ -1119,78 +1274,68 @@ const Practice = (() => {
       if (trim && trim.changed()) { say('Save or cancel the trim first.'); return; }
       if (trim) closeTrim(); // practise the clip as it is saved
       S.busy = true;
+      let done = false;
       try {
         const stream = await getMic();
-        if (!stream || !S || S.cur !== c) return;
+        if (!stream || !here()) return;
         say('Listen…');
         await play(c);
-        if (!S || S.cur !== c) return;
+        if (!here()) return;
         await beep();
-        if (!S || S.cur !== c) return;
-        repeatB.textContent = '■ Stop';
+        if (!here()) return;
+        setLb(repeatB, '■ Stop');
         say('● Recording… say it now. It stops by itself, or press Enter.');
         spoken.textContent = '';
         heard = srBox.checked && !srBox.disabled
-          ? listenWords(c.lang, t => { if (S && S.cur === c) spoken.textContent = '🗣 ' + t; })
+          ? listenWords(c.lang, t => { if (here()) spoken.textContent = '🗣 ' + t; })
           : null;
         const blob = await record(stream, (c.duration || 3) * 1.6 + 1.2);
-        repeatB.textContent = '● Again';
+        setLb(repeatB, '● Again');
         const said = heard ? await heard.stop() : null;
         heard = null;
-        if (!S || S.cur !== c) return;
+        if (!here()) return;
+        spoken.textContent = '';
         const buf = await ctx().decodeAudioData(await blob.arrayBuffer());
         const x = buf.getChannelData(0);
         const rate = buf.sampleRate;
         const span = speechSpan(x, rate);
         forgetMine();
         const url = URL.createObjectURL(msWav(x.subarray(Math.floor(span.a * rate), Math.ceil(span.b * rate)), rate));
-        S.mine = { x, rate, a: span.a, b: span.b, url, pitch: span.peak >= 0.01 ? pitchTrack(x, rate, span.a, span.b) : null };
+        S.mine = { x, rate, a: span.a, b: span.b, url };
         mineB.disabled = bothB.disabled = false;
-        redraw();
         if (span.peak < 0.01) {
+          card.hidden = true;
+          redraw();
           const name = (stream.getAudioTracks()[0] || {}).label || 'the microphone';
           say(`The recording is silent: “${name}” picked up almost nothing. ${SILENT_HELP}`);
           return;
         }
-        const od = origSpeech();
-        const md = span.b - span.a;
-        const diff = od ? Math.round((md / od - 1) * 100) : 0;
-        say(Math.abs(diff) < 12 ? 'Your speed is close to the original. Listen to both and compare the melody.'
-          : diff > 0 ? `You took about ${diff}% longer than the original. Try to keep the words together.`
-            : `You were about ${-diff}% faster than the original.`);
-        // Words: what the recognizer heard, compared like a dictation (accents don't count).
-        let wordScore = null;
-        if (said) {
-          spoken.textContent = '';
-          if (said.text) {
-            const r = compare(c.text, said.text, { accents: true });
-            wordScore = r.score;
-            const pct = Math.round(r.score * 100);
-            spoken.append(el('p', 'score ' + (pct >= 90 ? 'good' : pct >= 60 ? 'mid' : 'low'),
-              `Words: ${pct}% · ${r.right} of ${r.total} recognised` + (r.close ? `, ${r.close} nearly` : '')), diffView(r.ops),
-            el('p', 'muted small', `Heard: “${said.text}”. Speech recognition also makes mistakes: a missed word may be the recognizer, not you.`));
-          } else {
-            spoken.append(el('p', 'muted', 'Word check: ' + (SR_ERRORS[said.error] || (said.error ? said.error : 'it heard nothing')) + '.'));
-          }
-        }
+        S.mine.U = MSVoice.analyse(x, rate, span.a, span.b);
+        if (said) S.mine.words = said.text ? { text: said.text, r: compare(c.text, said.text, { accents: true }) } : { error: said.error || 'nothing' };
+        say('');
+        evaluate();
+        // Kept with the clip: tries, and the word and melody scores (latest and best).
+        const res = S.mine.res, wr = S.mine.words && S.mine.words.r;
         const prev = c.shadow || { tries: 0 };
         c.shadow = { tries: prev.tries + 1, at: Date.now() };
-        if (wordScore != null) {
-          c.shadow.words = wordScore;
-          c.shadow.bestWords = Math.max(prev.bestWords || 0, wordScore);
-          S.words = S.words || new Map();
-          S.words.set(c, wordScore);
-        } else if (prev.bestWords != null) c.shadow.bestWords = prev.bestWords;
+        if (wr) { c.shadow.words = wr.score; c.shadow.bestWords = Math.max(prev.bestWords || 0, wr.score); }
+        else if (prev.bestWords != null) c.shadow.bestWords = prev.bestWords;
+        if (res && res.melody != null) { c.shadow.melody = res.melody; c.shadow.bestMelody = Math.max(prev.bestMelody || 0, res.melody); }
+        else if (prev.bestMelody != null) c.shadow.bestMelody = prev.bestMelody;
         MSClips.update(c.id, { shadow: c.shadow }).catch(() => {});
+        S.res = S.res || new Map();
+        S.res.set(c, { words: wr ? wr.score : null, melody: res && res.melody != null ? res.melody : null });
         if (!S.scores.includes(c)) S.scores.push(c);
-        await both();
+        done = true;
       } catch (e) {
         say('Recording failed: ' + ((e && e.message) || e));
-        repeatB.textContent = '● Repeat after it';
+        setLb(repeatB, '● Repeat after it');
       } finally {
         if (heard) { heard.abort(); heard = null; }
         if (S) S.busy = false;
       }
+      // The try is over: the waves, Trim and Enter work while you hear both (a new try stops them).
+      if (done && here()) await both();
     }
     S.repeatAfter = repeatAfter;
     requestAnimationFrame(redraw);
@@ -1239,25 +1384,34 @@ const Practice = (() => {
       }
     } else {
       d.append(el('p', 'score', `Done: you repeated ${S.scores.length} of ${S.order.length} clips.`));
-      if (S.words && S.words.size) {
-        const vals = [...S.words.values()];
-        d.append(el('p', '', `Words recognised: ${Math.round(vals.reduce((a, b) => a + b, 0) / vals.length * 100)}% on average.`));
-        const hard = [...S.words].filter(([, v]) => v < 0.8).sort((a, b) => a[1] - b[1]);
-        if (hard.length) {
-          d.append(el('h2', '', 'Say these again'));
-          const ul = el('ul', 'hard');
-          for (const [c, v] of hard.slice(0, 10)) {
-            const li = el('li', '');
-            const pb = btn('▶', 'Play', () => play(c));
-            pb.className = 'mini';
-            li.append(pb, ` ${Math.round(v * 100)}% · ${clean(c.text)}`);
-            ul.append(li);
-          }
-          d.append(ul, btn(`Shadow these ${hard.length} again`, '', () => {
-            S = { mode: 'shadowing', order: hard.map(([c]) => c), i: 0, scores: [], showText: S.showText, seed: S.seed };
-            show();
-          }, 'primary'));
+      const res = [...(S.res || new Map())];
+      const avg = key => {
+        const v = res.map(([, r]) => r[key]).filter(x => x != null);
+        return v.length ? Math.round(v.reduce((p, q) => p + q, 0) / v.length * 100) : null;
+      };
+      const aw = avg('words'), am = avg('melody');
+      if (aw != null || am != null) {
+        d.append(el('p', '', [aw != null ? `Words recognised: ${aw}%` : '', am != null ? `Melody: ${am}%` : ''].filter(Boolean).join(' · ') + ' on average.'));
+      }
+      // Clips to say again: few words recognised, or a melody far from the speaker's.
+      const weak = ([, r]) => (r.words != null && r.words < 0.8) || (r.melody != null && r.melody < 0.5);
+      const low = ([, r]) => Math.min(r.words != null ? r.words : 1, r.melody != null ? r.melody : 1);
+      const hard = res.filter(weak).sort((p, q) => low(p) - low(q));
+      if (hard.length) {
+        d.append(el('h2', '', 'Say these again'));
+        const ul = el('ul', 'hard');
+        for (const [c, r] of hard.slice(0, 10)) {
+          const li = el('li', '');
+          const pb = btn('▶', 'Play', () => play(c));
+          pb.className = 'mini';
+          const parts = [r.words != null ? `words ${Math.round(r.words * 100)}%` : '', r.melody != null ? `melody ${Math.round(r.melody * 100)}%` : ''].filter(Boolean);
+          li.append(pb, ` ${parts.join(', ')} · ${clean(c.text)}`);
+          ul.append(li);
         }
+        d.append(ul, btn(`Shadow these ${hard.length} again`, '', () => {
+          S = { mode: 'shadowing', order: hard.map(([c]) => c), i: 0, scores: [], showText: S.showText, seed: S.seed };
+          show();
+        }, 'primary'));
       }
     }
     const row = el('div', 'row');
@@ -1266,7 +1420,7 @@ const Practice = (() => {
     return d;
   }
 
-  window.addEventListener('resize', () => { if (S && S.trimRedraw) S.trimRedraw(); });
+  window.addEventListener('resize', () => { if (S && S.redraw) S.redraw(); if (S && S.trimRedraw) S.trimRedraw(); });
 
   // ---------------------------------------------------------------- keys
   document.addEventListener('keydown', e => {
