@@ -83,49 +83,80 @@ const Practice = (() => {
     return { ops: out, right, close, total: n, score: n ? (right + close * 0.5) / n : 1 };
   }
 
-  function diffView(ops) {
+  // onWord(i), if given: a click on the sentence's i-th word.
+  function diffView(ops, onWord) {
     const d = el('div', 'diff');
+    let i = 0;
     for (const o of ops) {
       if (o.k === 'extra') {
         const s = el('s', 'w extra', o.y);
         s.title = 'Not in the sentence';
         d.append(s);
-      } else if (o.k === 'wrong') {
-        const s = el('span', 'w wrong');
-        s.title = `You typed “${o.y}”`;
-        s.append(el('s', 'typed', o.y), ' ', o.t);
-        d.append(s);
       } else {
-        const s = el('span', 'w ' + o.k, o.t);
-        if (o.k === 'close') s.title = `You typed “${o.y}”`;
-        if (o.k === 'miss') s.title = 'Missed';
+        let s;
+        if (o.k === 'wrong') {
+          s = el('span', 'w wrong');
+          s.title = `You typed “${o.y}”`;
+          s.append(el('s', 'typed', o.y), ' ', o.t);
+        } else {
+          s = el('span', 'w ' + o.k, o.t);
+          if (o.k === 'close') s.title = `You typed “${o.y}”`;
+          if (o.k === 'miss') s.title = 'Missed';
+        }
+        if (onWord) hearable(s, i, onWord);
         d.append(s);
+        i++;
       }
       if (!/['’]$/.test(o.t || o.y || '')) d.append(' '); // keep "l'estate" together
     }
     return d;
   }
+  function hearable(s, i, onWord) {
+    s.classList.add('hear');
+    s.title = (s.title ? s.title + ' · ' : '') + 'Click to hear this part (the spot is estimated)';
+    s.onclick = () => onWord(i);
+    s.onmousedown = e => e.preventDefault(); // Enter still goes to the next clip
+  }
 
   // ---------------------------------------------------------------- sound
+  // Goes up whenever a sound starts or is stopped, so a sequence (original, then you) can tell it
+  // was interrupted.
+  let playSeq = 0;
   function stopSound() {
+    playSeq++;
     player.pause();
     if (player.onended) player.onended();
   }
 
   function play(c, rate = 1) { return playUrl(urlOf(c), rate); }
 
-  let playSeq = 0; // goes up with every new sound, so a sequence can tell it was interrupted
-  function playUrl(url, rate = 1, from = 0) {
+  // Plays url from `from` (seconds) to the end, or only up to `to`.
+  function playUrl(url, rate = 1, from = 0, to = null) {
     stopSound();
-    playSeq++;
+    const my = playSeq;
     return new Promise(resolve => {
-      const done = () => { player.onended = player.onerror = null; resolve(); };
+      // Runs once, and clears only its own handlers: a play() that fails late (the sound was
+      // stopped before it started) must not take the handlers of the sound that came after it.
+      let over = false;
+      const done = () => {
+        if (over) return;
+        over = true;
+        if (player.onended === done) player.onended = null;
+        if (player.onerror === done) player.onerror = null;
+        resolve();
+      };
       player.onended = player.onerror = done;
       if (player.src !== url) player.src = url;
       player.currentTime = Math.max(0, from);
       player.defaultPlaybackRate = player.playbackRate = rate;
       player.preservesPitch = true;
       player.play().catch(done);
+      if (to == null) return;
+      (function watch() {
+        if (playSeq !== my || player.onended !== done) return; // stopped, or ended by itself
+        if (player.currentTime >= to) { player.pause(); done(); return; }
+        requestAnimationFrame(watch);
+      })();
     });
   }
 
@@ -233,8 +264,9 @@ const Practice = (() => {
         if (S && S.rec === rec) S.rec = null;
         resolve(new Blob(parts, { type: rec.mimeType }));
       };
+      // A recorder that failed to start (its microphone was closed) must not count as recording.
+      try { rec.start(); } catch (e) { clearTimeout(timer); throw e; }
       S.rec = rec;
-      rec.start();
     });
   }
   function stopRec() { if (S && S.rec && S.rec.state !== 'inactive') S.rec.stop(); }
@@ -531,6 +563,17 @@ const Practice = (() => {
     b.onclick = fn;
     return b;
   };
+  // A button that shows its key. A click leaves the focus where it was: Enter keeps its job, and
+  // in Dictation the cursor stays where you type.
+  const keyBtn = (label, key, title, fn, cls) => {
+    const b = btn('', title, fn, cls);
+    b.addEventListener('mousedown', e => e.preventDefault());
+    b.append(el('span', 'lb', label));
+    if (key) b.append(el('kbd', '', key));
+    return b;
+  };
+  const setLb = (b, t) => { b.querySelector('.lb').textContent = t; };
+  const setKey = (b, k) => { const kb = b.querySelector('kbd'); if (kb) { kb.textContent = k; kb.hidden = !k; } };
   let msgEl = null;
   const say = t => { if (msgEl) msgEl.textContent = t; };
 
@@ -573,17 +616,30 @@ const Practice = (() => {
     show();
   }
 
+  // "3 of 20", and in Dictation "· 82% so far": the average of the clips checked in this round.
+  function progress() {
+    let t = `${S.i + 1} of ${S.order.length}`;
+    if (S.mode === 'dictation' && S.scores.length) {
+      t += ` · ${Math.round(S.scores.reduce((p, x) => p + x.score, 0) / S.scores.length * 100)}% so far`;
+    }
+    return t;
+  }
+
   function show() {
     box.textContent = '';
     const inner = el('div', 'pin');
     const head = el('div', 'phead');
     const title = S.mode === 'dictation' ? 'Dictation' : 'Shadowing';
     head.append(el('h1', '', title));
-    if (S.i < S.order.length) head.append(el('span', 'muted', `${S.i + 1} of ${S.order.length}`));
+    if (S.i < S.order.length) head.append(el('span', 'muted prog', progress()));
     head.append(btn('× Close', 'Back to the clips (Esc)', close));
     inner.append(head);
-    if (S.i >= S.order.length) inner.append(summary());
-    else inner.append(S.mode === 'dictation' ? dictation(S.order[S.i]) : shadowing(S.order[S.i]));
+    if (S.i >= S.order.length) {
+      // The last clip's page is gone: its frame loop, wave and handlers stop.
+      S.view = {};
+      S.loop = S.redraw = S.trimRedraw = S.enter = S.repiece = null;
+      inner.append(summary());
+    } else inner.append(S.mode === 'dictation' ? dictation(S.order[S.i]) : shadowing(S.order[S.i]));
     box.append(inner);
     box.scrollTop = 0;
     // Take focus off the page behind (the button that opened this would catch Enter).
@@ -596,7 +652,7 @@ const Practice = (() => {
   // Options, kept between visits.
   const OPT_KEY = 'msDictation';
   const opts = (() => {
-    const d = { gaps: false, clue: false, accents: false, weak: false, autoplay: 1 };
+    const d = { gaps: false, clue: false, pieces: true, accents: false, weak: false, autoplay: 1, more: false };
     try { return Object.assign(d, JSON.parse(localStorage.getItem(OPT_KEY) || '{}')); } catch (e) { return d; }
   })();
   const saveOpts = () => localStorage.setItem(OPT_KEY, JSON.stringify(opts));
@@ -625,22 +681,108 @@ const Practice = (() => {
     if (loose(t) === loose(ys)) return opts.accents ? 'ok' : 'close';
     return lev(loose(t), loose(ys)) <= Math.max(1, Math.floor(loose(t).length / 4)) ? 'close' : 'wrong';
   }
+  const ruleText = () => (opts.accents
+    ? "Capitals, punctuation and accents don't count. A small slip counts as half right."
+    : "Capitals and punctuation don't count. A wrong accent or apostrophe, or a small slip, counts as half right.");
 
-  // Accented letters of the language being practised, taken from the clips' own text.
+  // Small words: short, unstressed and said fast, so they are the easiest to miss.
+  const SMALL = {
+    it: new Set(("il lo la i gli le l' un uno una un' di d' a ad da in con su per tra fra " +
+      "del dello della dei degli delle dell' al allo alla ai agli alle all' dal dallo dalla dai dagli dalle dall' " +
+      "nel nello nella nei negli nelle nell' sul sullo sulla sui sugli sulle sull' col coi " +
+      "mi ti si ci vi ne me te se ce ve li m' t' s' c' v' n' e ed o od ma che non ho hai ha").split(' '))
+  };
+  const isSmall = (w, lang) => (SMALL[lang] ? SMALL[lang].has(strict(w)) : loose(w).length <= 3);
+
+  // The language of this round ('it', 'fr', …). A subtitle file you loaded yourself has none:
+  // then it is Italian if Italian small words are common in the text.
+  function roundLang() {
+    if (S.lang != null) return S.lang;
+    const n = new Map();
+    for (const c of S.order) {
+      const l = String(c.lang || '').toLowerCase();
+      if (l && !/^file:/.test(l)) { const b = l.split(/[-_]/)[0]; n.set(b, (n.get(b) || 0) + 1); }
+    }
+    if (n.size) return (S.lang = [...n].sort((a, b) => b[1] - a[1])[0][0]);
+    const ws = S.order.flatMap(c => words(c.text).map(strict));
+    return (S.lang = ws.length && ws.filter(w => SMALL.it.has(w)).length / ws.length > 0.15 ? 'it' : '');
+  }
+
+  // Accent keys: every accented letter of the language, so the keys don't tell which ones are
+  // coming, and any other accented letter in this round's clips.
+  const ACCENTS = {
+    it: 'àèéìòù', es: 'áéíñóúü', fr: 'àâæçéèêëîïôœùûüÿ', pt: 'áàâãçéêíóôõú', de: 'äöüß', ca: 'àçèéíïòóúü',
+    nl: 'éëïóöü', sv: 'åäö', da: 'æøå', nb: 'æøå', no: 'æøå', pl: 'ąćęłńóśźż', cs: 'áčďéěíňóřšťúůýž',
+    ro: 'ăâîșț', tr: 'çğıöşü', hu: 'áéíóöőúüű'
+  };
   function accentLetters() {
-    const set = new Set();
-    for (const c of S.order) for (const ch of clean(c.text).toLowerCase()) if (/\p{L}/u.test(ch) && ch > '\u007f') set.add(ch);
-    return [...set].sort((a, b) => a.localeCompare(b)).slice(0, 16);
+    const lang = roundLang(), set = new Set(ACCENTS[lang] || '');
+    for (const c of S.order) {
+      for (const ch of clean(c.text).toLowerCase()) {
+        if (ch > '\u007f' && /\p{L}/u.test(ch) && (!ACCENTS[lang] || /\p{Script=Latin}/u.test(ch))) set.add(ch);
+      }
+    }
+    return [...set].sort((a, b) => a.localeCompare(b)).slice(0, 20);
+  }
+
+  // Long lines in pieces: a cut at the quietest moment (the pause between words, when there is
+  // one) every 1.2 to 3.2 seconds of speech. Lines with up to about 3.5 s of speech stay whole.
+  const PIECE_MAX = 3.6;
+  function piecesOf(x, rate) {
+    const dur = x.length / rate, sp = speechSpan(x, rate, 0);
+    if (sp.b - sp.a <= PIECE_MAX) return [{ cut: 0, a: 0, b: dur }];
+    const fr = Math.max(1, Math.round(rate / 100)), n = Math.floor(x.length / fr); // 10 ms frames
+    const F = t => Math.round(t * rate / fr), T = i => i * fr / rate;
+    const e = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = 0;
+      for (let j = i * fr; j < (i + 1) * fr; j++) s += x[j] * x[j];
+      e[i] = Math.sqrt(s / fr);
+    }
+    const sm = new Float32Array(n); // over 90 ms: a quiet moment, not one quiet sample
+    for (let i = 0; i < n; i++) {
+      let s = 0, k = 0;
+      for (let j = Math.max(0, i - 4); j <= Math.min(n - 1, i + 4); j++) { s += e[j]; k++; }
+      sm[i] = s / k;
+    }
+    const cuts = [];
+    for (let s = sp.a; sp.b - s > PIECE_MAX;) {
+      const lo = F(s + 1.2), hi = Math.min(n - 1, F(Math.min(s + 3.2, sp.b - 1)));
+      let best = -1;
+      for (let i = lo; i <= hi; i++) if (best < 0 || sm[i] < sm[best]) best = i;
+      if (best < 0) break;
+      // The middle of the quiet stretch around it.
+      const q = sm[best] * 1.15 + 1e-4;
+      let l = best, r = best;
+      while (l > lo && sm[l - 1] <= q) l--;
+      while (r < hi && sm[r + 1] <= q) r++;
+      cuts.push(T((l + r) / 2));
+      s = cuts[cuts.length - 1];
+    }
+    const edges = [0, ...cuts, dur];
+    // Each piece starts a little before its cut and ends a little after the next: no word loses its edge.
+    return edges.slice(0, -1).map((cut, i) => ({
+      cut,
+      a: i ? Math.max(0, cut - 0.05) : 0,
+      b: i < cuts.length ? Math.min(dur, edges[i + 1] + 0.12) : dur
+    }));
   }
 
   function optionsRow() {
-    const row = el('div', 'row popts');
+    const wrap = el('div', 'popts-wrap');
+    const row = el('div', 'row popts'), more = el('div', 'row popts more');
+    // After an option, Enter checks (or goes on) again: the focus goes back to where you type.
+    const refocus = () => {
+      const f = box.querySelector('textarea:not([readonly]), .cloze input:not([readonly])') ||
+        [...box.querySelectorAll('.pbody button.primary')].find(b => !b.hidden);
+      if (f) f.focus();
+    };
     const tick = (key, label, title, after) => {
       const l = el('label', 'check');
       const i = el('input');
       i.type = 'checkbox';
       i.checked = !!opts[key];
-      i.onchange = () => { opts[key] = i.checked; saveOpts(); after(); };
+      i.onchange = () => { opts[key] = i.checked; saveOpts(); after(); refocus(); };
       l.title = title;
       l.append(i, ' ' + label);
       return l;
@@ -654,59 +796,160 @@ const Practice = (() => {
       o.selected = opts.autoplay === v;
       sel.append(o);
     }
-    sel.onchange = () => { opts.autoplay = +sel.value; saveOpts(); };
+    sel.onchange = () => { opts.autoplay = +sel.value; saveOpts(); refocus(); };
     ap.append(sel);
+    // The options that set how hard it is stay in view; the rest are one click away.
+    const gear = btn('⚙ Options', 'Accents, the order of the clips, playing on start', () => {
+      opts.more = !opts.more;
+      saveOpts();
+      more.hidden = !opts.more;
+      gear.classList.toggle('on', opts.more);
+    }, 'link gear');
+    gear.addEventListener('mousedown', e => e.preventDefault());
+    gear.classList.toggle('on', opts.more);
+    more.hidden = !opts.more;
     row.append(
       tick('gaps', 'Only the gaps', 'Easier: the sentence is shown with some words missing; type only those', redo),
       tick('clue', 'Show the translation', 'See the translation while you listen', redo),
-      tick('accents', 'Ignore accents', 'A word with a missing or wrong accent or apostrophe counts as right', () => {}),
+      tick('pieces', 'Long lines in pieces', 'A line with more than about 3.5 s of speech plays one piece at a time: type it, then Enter plays the next piece', () => {
+        if (S.repiece) S.repiece(); // what you typed stays
+      }),
+      gear);
+    more.append(
+      tick('accents', 'Ignore accents', 'A word with a missing or wrong accent or apostrophe counts as right', () => {
+        const r = box.querySelector('.rule');
+        if (r) r.textContent = ruleText();
+      }),
       tick('weak', 'Weakest first', 'Clips you have never done, then those with the lowest best score', () => {
         if (opts.weak) S.order = S.order.slice(0, S.i).concat(S.order.slice(S.i).sort(weakFirst));
         show();
       }),
       ap);
-    return row;
+    wrap.append(row, more);
+    return wrap;
   }
 
   function dictation(c) {
     S.cur = c;
+    S.loop = null;
     const view = S.view = {}; // this page of the round; loops from an earlier page stop
+    const here = () => !!S && S.view === view;
     S.checked = false;
-    const st = { listens: 0, hints: 0, revealed: new Set(), field: null };
-    const body = el('div', 'pbody');
+    // piece: the one ▶ and ⌥P play; reached: the furthest one heard, so Enter goes on from there.
+    const st = { hints: 0, revealed: new Set(), field: null, pieces: null, piece: 0, reached: 0, pos: 0, extra: 0, per: [] };
+    const body = el('div', 'pbody dict');
     const target = words(c.text);
     let gaps = opts.gaps ? gapSet(c, target) : null;
     if (gaps && !gaps.size) gaps = null; // nothing long enough to blank out: type the whole sentence
 
-    // --- sound: buttons and a wave you can click to replay from that point
-    const listen = (rate = 1, from = 0) => { st.listens++; return playUrl(urlOf(c), rate, from); };
-    const ctl = el('div', 'row');
-    const hintB = btn('💡 Hint', 'First letters, then one word at a time (⌥H)', () => hint());
-    ctl.append(
-      btn('▶ Play', '⌥P', () => listen()),
-      btn('🐢 0.75×', '⌥L', () => listen(0.75)),
-      btn('0.5×', 'Very slow', () => listen(0.5)),
-      hintB);
-    const wbox = el('div', 'wavebox');
-    const cv = el('canvas', 'pwave small');
-    const head = el('div', 'phead-line');
-    wbox.title = 'Click to replay from that point';
-    wbox.append(cv, head);
-    let orig = null;
-    c.audio.arrayBuffer().then(buf => {
-      try { orig = msReadWav(buf); } catch (e) { orig = null; }
-      if (orig && S && S.cur === c) { const d = orig.x.length / orig.rate; drawWave(cv, orig.x, orig.rate, 0, d, d, '#e50914'); }
-    });
+    // --- sound
+    let orig = null, span = null;
     const dur = () => (orig ? orig.x.length / orig.rate : c.duration || 1);
-    wbox.onclick = e => {
-      const r = wbox.getBoundingClientRect();
-      listen(1, Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur() - 0.1);
+    // How many times you heard the line: each play of it (or of a part), and in pieces, the
+    // piece you heard most. Hearing 4 pieces once each is one listen, not four.
+    const listens = () => st.extra + st.per.reduce((m, v) => Math.max(m, v || 0), 0);
+    // from..to in seconds (without `to`: to the end); k: the piece, if it is one.
+    const listen = (rate = 1, from = 0, to = null, k = -1) => {
+      if (k >= 0) st.per[k] = (st.per[k] || 0) + 1; else st.extra++;
+      return playUrl(urlOf(c), rate, from, to);
     };
-    (function tick() {
-      if (!S || S.view !== view) return;
+    const inPieces = () => !!st.pieces && st.pieces.length > 1;
+    const morePieces = () => inPieces() && st.reached < st.pieces.length - 1;
+    // ▶ and ⌥P: the piece you are on, or the whole line.
+    function hear(rate = 1) {
+      if (!inPieces()) return listen(rate);
+      const p = st.pieces[st.piece];
+      return listen(rate, p.a, p.b, st.piece);
+    }
+    function goPiece(k) {
+      st.piece = Math.max(0, Math.min(st.pieces.length - 1, k));
+      st.reached = Math.max(st.reached, st.piece);
+      showPieces();
+      return hear();
+    }
+    const nextPiece = () => goPiece(st.reached + 1);
+    // ⌥A: the 2 seconds up to where the sound is, or where it stopped.
+    function again() {
       const on = !player.paused && player.src === urlOf(c);
-      head.hidden = !on;
-      if (on) head.style.left = Math.min(100, player.currentTime / dur() * 100) + '%';
+      let end = on ? player.currentTime : st.pos;
+      if (end < 0.3) end = Math.min(dur(), 2); // nothing heard yet: the first 2 seconds
+      return listen(1, Math.max(0, end - 2), end);
+    }
+    // After Check: around word i. Where it is said is estimated from its share of the sentence's letters.
+    function hearWord(i) {
+      const sp = span || { a: 0, b: dur() };
+      const w = target.map(x => loose(x).length + 1);
+      const upTo = k => w.slice(0, k).reduce((p, q) => p + q, 0);
+      const total = upTo(w.length) || 1, len = sp.b - sp.a;
+      const a = sp.a + len * upTo(i) / total, b = sp.a + len * upTo(i + 1) / total;
+      return listen(1, Math.max(0, a - 0.6), Math.min(dur(), b + 0.6));
+    }
+
+    const playB = keyBtn('▶ Play', '⌥P', 'Play the line (in pieces: the piece you are on)', () => hear());
+    const nextPB = keyBtn('Next piece', '⏎', 'Play the next piece you haven\'t heard (Enter)', () => nextPiece());
+    const wholeB = keyBtn('▶ Whole', '', 'Play the whole line', () => listen());
+    const hintB = keyBtn('💡 Hint', '⌥H', 'First letters, then one word at a time', () => hint());
+    nextPB.hidden = wholeB.hidden = true;
+    const ctl = el('div', 'row dctl');
+    ctl.append(playB,
+      keyBtn('🐢 0.75×', '⌥L', 'Slower', () => hear(0.75)),
+      keyBtn('0.5×', '', 'Very slow', () => hear(0.5)),
+      keyBtn('↺ 2 s', '⌥A', 'The last 2 seconds again', () => again()),
+      nextPB, wholeB, hintB);
+
+    // --- the wave: click to play from there (in pieces: that piece), drag over a part to loop it
+    const cv = el('canvas', 'pwave small');
+    const W = waveView(cv, '#e50914', (_, kind, s, e) => {
+      if (!here()) return;
+      if (kind === 'from' && S.loop && S.loop.W === W) { endLoop(); stopSound(); return; } // a click stops the loop
+      if (kind === 'loop') { st.extra++; startLoop(W, s, e); return; }
+      if (inPieces()) {
+        let k = 0;
+        st.pieces.forEach((p, i) => { if (s >= p.cut) k = i; });
+        goPiece(k);
+        return;
+      }
+      listen(1, Math.max(0, s - 0.1));
+    });
+    const best = c.dict ? `Your best: ${Math.round(c.dict.best * 100)}% (${c.dict.tries}×)` : 'New clip';
+    const info = el('p', 'muted small', best);
+    function paintWave() {
+      if (!orig) return;
+      const d = dur(), shades = [];
+      if (inPieces()) {
+        const next = st.pieces[st.piece + 1];
+        shades.push({ from: st.pieces[st.piece].cut, to: next ? next.cut : d, color: 'rgba(255, 255, 255, .1)' });
+        for (const q of st.pieces.slice(1)) shades.push({ from: q.cut, to: q.cut, color: 'rgba(255, 255, 255, .5)' });
+      }
+      W.set({ x: orig.x, rate: orig.rate, a: 0, b: d, secs: d, base: 0, url: urlOf(c), shades });
+    }
+    function showPieces() {
+      const on = inPieces();
+      setLb(playB, on ? `▶ Piece ${st.piece + 1} of ${st.pieces.length}` : '▶ Play');
+      nextPB.hidden = wholeB.hidden = !on;
+      nextPB.disabled = !morePieces();
+      setKey(nextPB, morePieces() ? '⏎' : ''); // Enter goes to one of the two
+      setKey(checkB, morePieces() ? '' : '⏎');
+      if (ta) ta.placeholder = on ? 'Type what you hear. Enter plays the next piece; after the last one, it checks.' : 'Type what you hear, then press Enter';
+      cv.title = (on ? 'Click a piece to hear it' : 'Click: play from here') + ' · Drag over a part: play it on a loop (click to stop)';
+      info.textContent = best + (on
+        ? ` · ${st.pieces.length} pieces: click one to hear it again, drag over a part to loop it`
+        : ' · click the wave to play from there, drag over a part to loop it');
+      paintWave();
+    }
+    const ready = c.audio.arrayBuffer().then(buf => {
+      try { orig = msReadWav(buf); } catch (e) { orig = null; }
+      if (!orig || !here()) return;
+      span = speechSpan(orig.x, orig.rate, 0);
+      st.pieces = opts.pieces ? piecesOf(orig.x, orig.rate) : null;
+      showPieces();
+    }).catch(() => {});
+    S.redraw = paintWave;
+    (function tick() {
+      if (!here()) return;
+      if (!player.paused && player.src === urlOf(c)) st.pos = player.currentTime;
+      followHead(W);
+      loopTick();
       requestAnimationFrame(tick);
     })();
 
@@ -715,7 +958,7 @@ const Practice = (() => {
     const clue = el('div', 'tr', (c.translations || []).map(t => t.text).join('\n'));
     clue.hidden = !opts.clue;
 
-    // --- where you type
+    // --- where you type. Enter: the next piece while there is one, then Check, then the next clip.
     let ta = null;
     const inputs = [];
     let cloze = null;
@@ -738,6 +981,7 @@ const Practice = (() => {
             if (e.key !== 'Enter' || e.isComposing) return;
             e.preventDefault();
             if (S.checked) return go(S.i + 1);
+            if (morePieces()) return nextPiece(); // Tab moves between the gaps
             const n = inputs.indexOf(inp);
             if (n < inputs.length - 1 && !e.shiftKey) inputs[n + 1].focus();
             else check();
@@ -760,9 +1004,14 @@ const Practice = (() => {
       ta.setAttribute('autocapitalize', 'off');
       ta.onfocus = () => { st.field = ta; };
       ta.onkeydown = e => {
-        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!S.checked) check(); else go(S.i + 1); }
+        if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+        e.preventDefault();
+        if (S.checked) go(S.i + 1);
+        else if (morePieces()) nextPiece();
+        else check();
       };
     }
+    const rule = el('p', 'muted small rule', ruleText());
 
     // --- accent keys (they type into the field you were in)
     const keys = el('div', 'accents');
@@ -813,10 +1062,10 @@ const Practice = (() => {
     // --- checking
     const result = el('div', 'result');
     const acts = el('div', 'row');
-    const checkB = btn('Check', 'Enter', () => check(), 'primary');
+    const checkB = keyBtn('Check', '⏎', 'Check what you typed', () => check(), 'primary');
     const giveUp = btn("I don't know", 'Show the sentence', () => check(true));
     const retryB = btn('↻ Try again', 'Same clip, a clean page (⌥R)', () => go(S.i));
-    const nextB = btn('Next →', 'Enter', () => go(S.i + 1), 'primary');
+    const nextB = keyBtn('Next →', '⏎', 'The next clip', () => go(S.i + 1), 'primary');
     retryB.hidden = nextB.hidden = true;
     const back = btn('← Previous', '', () => go(S.i - 1));
     back.disabled = S.i === 0;
@@ -829,9 +1078,9 @@ const Practice = (() => {
       let score, line, diffEl, missed;
       if (gaps) {
         const marks = inputs.map(inp => {
-          const t = target[+inp.dataset.k];
+          const i = +inp.dataset.k, t = target[i];
           const k = inp.classList.contains('given') ? 'given' : gradeWord(t, gaveUp ? '' : inp.value);
-          return { inp, t, y: inp.value, k };
+          return { inp, i, t, y: inp.value, k };
         });
         const right = marks.filter(m => m.k === 'ok').length, close = marks.filter(m => m.k === 'close').length;
         score = marks.length ? (right + close * 0.5) / marks.length : 1;
@@ -843,6 +1092,7 @@ const Practice = (() => {
             : el('span', 'w ' + m.k, m.t);
           if (m.y && m.k !== 'ok' && m.k !== 'given') s.title = `You typed “${m.y}”`;
           if (m.k === 'given') s.title = 'Shown by a hint';
+          hearable(s, m.i, hearWord);
           m.inp.replaceWith(s);
         }
       } else {
@@ -851,15 +1101,15 @@ const Practice = (() => {
         score = r.score;
         missed = r.ops.filter(o => o.k === 'miss' || o.k === 'wrong').map(o => o.t);
         line = `${r.right} of ${r.total} words right` + (r.close ? `, ${r.close} nearly` : '');
-        diffEl = diffView(r.ops);
+        diffEl = diffView(r.ops, hearWord);
       }
       checkB.hidden = giveUp.hidden = skip.hidden = hintB.hidden = true;
-      keys.hidden = true;
+      keys.hidden = rule.hidden = true;
       retryB.hidden = nextB.hidden = false;
       hintLine.hidden = true;
       clue.hidden = true;
       const pct = Math.round(score * 100);
-      const extra = [st.listens > 1 ? `listened ${st.listens}×` : '', st.hints ? `${st.hints} hint${st.hints > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
+      const extra = [listens() > 1 ? `listened ${listens()}×` : '', st.hints ? `${st.hints} hint${st.hints > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
       result.textContent = '';
       result.append(el('p', 'score ' + (pct >= 90 ? 'good' : pct >= 60 ? 'mid' : 'low'), `${pct}% · ${line}` + (extra ? ` · ${extra}` : '')));
       if (diffEl) result.append(diffEl);
@@ -871,11 +1121,14 @@ const Practice = (() => {
       legend.append(el('span', 'w ok', 'right'), ' ', el('span', 'w close', 'nearly'), ' ', el('span', 'w miss', 'missed'), ' ');
       if (gaps) legend.append(el('span', 'w given', 'from a hint'));
       else legend.append(el('s', 'w extra', 'extra'));
+      legend.append(' · click a word to hear that part (the spot is estimated)');
       result.append(legend);
       // One entry per clip in this round: trying again replaces it.
-      const entry = { c, score, missed, listens: st.listens, hints: st.hints };
+      const entry = { c, score, missed, listens: listens(), hints: st.hints };
       const at = S.scores.findIndex(x => x.c === c);
       if (at >= 0) S.scores[at] = entry; else S.scores.push(entry);
+      const pg = box.querySelector('.phead .prog');
+      if (pg) pg.textContent = progress();
       const prev = c.dict || { tries: 0, best: 0 };
       c.dict = { tries: prev.tries + 1, best: Math.max(prev.best || 0, score), last: score, at: Date.now() };
       MSClips.update(c.id, { dict: c.dict }).catch(() => {});
@@ -883,20 +1136,37 @@ const Practice = (() => {
     }
     nextB.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(S.i + 1); } };
     S.hint = hint;
-    S.listen = listen;
+    S.listen = hear;
+    S.again = again;
     S.retry = () => { if (S.checked) go(S.i); };
+    // Enter when the cursor is not in a field (after a click on the page): what Enter in the field does.
+    S.enter = () => {
+      if (S.checked) { go(S.i + 1); return; }
+      if (morePieces()) nextPiece();
+      else if (!gaps) { check(); return; }
+      const f = st.field && st.field.isConnected && !st.field.readOnly ? st.field : ta || inputs.find(x => !x.readOnly);
+      if (f) f.focus();
+    };
+    S.repiece = () => {
+      st.extra = listens(); // what you heard so far still counts
+      st.per = [];
+      st.pieces = opts.pieces && orig ? piecesOf(orig.x, orig.rate) : null;
+      st.piece = st.reached = 0;
+      showPieces();
+    };
 
-    const best = c.dict ? `Your best: ${Math.round(c.dict.best * 100)}% (${c.dict.tries}×)` : 'New clip';
-    body.append(optionsRow(), ctl, wbox, el('p', 'muted small', best + ' · click the wave to replay from any point'), clue, hintLine,
-      gaps ? cloze : ta, keys, acts, result);
+    body.append(optionsRow(), ctl, cv, info, clue, hintLine, gaps ? cloze : ta, rule, keys, acts, result);
     if (opts.autoplay) {
       setTimeout(async () => {
+        await ready; // in pieces, the first piece
         for (let n = 0; n < opts.autoplay; n++) {
-          if (!S || S.view !== view || S.checked) return;
-          if (n) await new Promise(r => setTimeout(r, 900));
-          if (!S || S.view !== view || S.checked) return;
+          if (!here() || S.checked) return;
           const seq = playSeq;
-          await listen();
+          if (n) {
+            await new Promise(r => setTimeout(r, 900));
+            if (!here() || S.checked || playSeq !== seq) return; // you played something during the pause
+          }
+          await hear();
           if (playSeq !== seq + 1) return; // you started something else
         }
       }, 250);
@@ -938,6 +1208,7 @@ const Practice = (() => {
       return Math.max(0, Math.min(W.len(), (e.clientX - r.left) / r.width * W.secs));
     };
     let down = null;
+    canvas.addEventListener('mousedown', e => e.preventDefault()); // the cursor stays where you type: Enter keeps working
     canvas.addEventListener('pointerdown', e => {
       if (!W.url || !W.x) return;
       down = { x: e.clientX, off: offAt(e), drag: false };
@@ -964,6 +1235,41 @@ const Practice = (() => {
     return W;
   }
 
+  // A part of a wave played on a loop: S.loop = { seq, W, start, end }. Any other sound, or a
+  // stop, ends it. loopTick() runs on every frame of the page that shows the wave.
+  function startLoop(W, s, e) {
+    endLoop(); // another wave may have had one
+    playUrl(W.url, 1, W.base + s);
+    S.loop = { seq: playSeq, W, start: W.base + s, end: W.base + e };
+    W.sel = [s, e];
+    W.over(W.at);
+  }
+  function endLoop() {
+    const L = S && S.loop;
+    if (!L) return;
+    S.loop = null;
+    L.W.sel = null;
+    L.W.over(L.W.at);
+  }
+  function loopTick() {
+    const L = S && S.loop;
+    if (!L) return;
+    if (playSeq !== L.seq) endLoop();
+    else if (player.currentTime >= L.end || player.ended) {
+      player.currentTime = L.start;
+      if (player.paused) player.play().catch(() => {});
+    }
+  }
+  // The moving line on a wave while its sound plays.
+  function followHead(W) {
+    let at = null;
+    if (W.url && !player.paused && player.src === W.url) {
+      const t = player.currentTime - W.base;
+      if (t >= -0.05 && t <= W.len() + 0.1) at = Math.max(0, Math.min(W.len(), t));
+    }
+    if (at !== W.at) W.over(at);
+  }
+
   const SHADE_PAUSE = 'rgba(255, 159, 64, .32)', SHADE_SLOW = 'rgba(255, 210, 74, .22)';
 
   function shadowing(c) {
@@ -984,25 +1290,18 @@ const Practice = (() => {
     text.hidden = tr.hidden = !S.showText;
 
     // ---- the buttons, in a bar that stays at the bottom of the window
-    const keyBtn = (label, key, title, fn, cls) => {
-      const b = btn('', title, fn, cls);
-      b.addEventListener('mousedown', e => e.preventDefault()); // a click leaves the focus where it was: Enter stays "repeat"
-      b.append(el('span', 'lb', label));
-      if (key) b.append(el('kbd', '', key));
-      return b;
-    };
-    const setLb = (b, t) => { b.querySelector('.lb').textContent = t; };
     const repeatB = keyBtn('● Repeat after it', '⏎', 'Plays the clip, beeps, then records you. Enter again stops.', () => repeatAfter(), 'primary');
-    const mineB = keyBtn('▶ You', '⌥M', 'Play your take', () => playMine());
-    const bothB = keyBtn('▶ Both', '⌥B', 'The original, then you', () => both());
+    // While you listen or record, the other sounds stay off: they would end up in your take.
+    const mineB = keyBtn('▶ You', '⌥M', 'Play your take', () => { if (!S.busy) playMine(); });
+    const bothB = keyBtn('▶ Both', '⌥B', 'The original, then you', () => { if (!S.busy) both(); });
     const trimB = keyBtn('✂ Trim', '⌥T', 'Cut the start or end of this clip here. Saves the clip and updates its Anki card.', () => toggleTrim());
     const back = keyBtn('←', '', 'Previous clip (←)', () => go(S.i - 1));
     back.disabled = S.i === 0;
     mineB.disabled = bothB.disabled = true;
     const pbar = el('div', 'pbar');
     pbar.append(
-      keyBtn('▶ Original', '⌥P', 'Play the clip', () => play(c)),
-      keyBtn('🐢 0.75×', '⌥L', 'Play it slower', () => play(c, 0.75)),
+      keyBtn('▶ Original', '⌥P', 'Play the clip', () => { if (!S.busy) play(c); }),
+      keyBtn('🐢 0.75×', '⌥L', 'Play it slower', () => { if (!S.busy) play(c, 0.75); }),
       repeatB, mineB, bothB, trimB, el('span', 'sp'), back,
       keyBtn('Next →', '', 'Next clip (→)', () => go(S.i + 1))
     );
@@ -1051,22 +1350,11 @@ const Practice = (() => {
     wl3.hidden = cv3.hidden = true;
     const w1 = waveView(cv1, '#e50914', pick);
     const w2 = waveView(cv2, '#3b82f6', pick);
-    function endLoop() {
-      const L = S && S.loop;
-      if (!L) return;
-      S.loop = null;
-      L.W.sel = null;
-      L.W.over(L.W.at);
-    }
     function pick(W, kind, s, e) {
       if (!here() || S.busy) return;
       if (kind === 'from' && S.loop && S.loop.W === W) { endLoop(); stopSound(); return; } // a click stops the loop
       if (kind === 'from') { playUrl(W.url, 1, W.base + s); return; }
-      endLoop(); // the other wave may have had one
-      playUrl(W.url, 1, W.base + s);
-      S.loop = { seq: playSeq, W, start: W.base + s, end: W.base + e };
-      W.sel = [s, e];
-      W.over(W.at);
+      startLoop(W, s, e);
     }
 
     // ---- results of the last try
@@ -1106,33 +1394,27 @@ const Practice = (() => {
       fillMics(micSel);
     };
     getMic().then(m => { if (m) fillMics(micSel); });
-    let quiet = 0, held = 0;
+    // Timed in milliseconds, not frames: a 120 Hz screen draws twice as many frames per second.
+    let quietSince = 0, held = 0, last = performance.now();
     (function tick() {
       if (!here()) return;
+      const now = performance.now(), dt = Math.min(100, now - last);
+      last = now;
       const lv = micLevel();
-      held = Math.max(lv, held * 0.93); // falls back slowly, so short sounds stay visible
+      held = Math.max(lv, held * Math.pow(0.93, dt / 16.7)); // falls back slowly, so short sounds stay visible
       fill.style.width = Math.min(100, Math.sqrt(held) * 140) + '%';
       fill.classList.toggle('rec', !!S.rec);
-      // Two seconds of recording with nothing at all: say so straight away.
-      quiet = S.rec && lv < 0.003 ? quiet + 1 : 0;
-      if (quiet === 120) say('● Recording, but the microphone hears nothing. ' + SILENT_HELP);
+      // Two seconds of recording with nothing at all: say so straight away (once).
+      if (!S.rec || lv >= 0.003) quietSince = 0;
+      else if (!quietSince) quietSince = now;
+      else if (quietSince > 0 && now - quietSince >= 2000) {
+        quietSince = -1;
+        say('● Recording, but the microphone hears nothing. ' + SILENT_HELP);
+      }
       // Moving lines on the waves, and the loop.
-      for (const W of [w1, w2]) {
-        let at = null;
-        if (W.url && !player.paused && player.src === W.url) {
-          const t = player.currentTime - W.base;
-          if (t >= -0.05 && t <= W.len() + 0.1) at = Math.max(0, Math.min(W.len(), t));
-        }
-        if (at !== W.at) W.over(at);
-      }
-      const L = S.loop;
-      if (L) {
-        if (playSeq !== L.seq) endLoop();
-        else if (player.currentTime >= L.end || player.ended) {
-          player.currentTime = L.start;
-          if (player.paused) player.play().catch(() => {});
-        }
-      }
+      followHead(w1);
+      followHead(w2);
+      loopTick();
       requestAnimationFrame(tick);
     })();
 
@@ -1275,13 +1557,14 @@ const Practice = (() => {
       S.busy = true;
       let done = false;
       try {
-        const stream = await getMic();
-        if (!stream || !here()) return;
+        if (!(await getMic()) || !here()) return; // ask for the microphone before you listen
         say('Listen…');
         await play(c);
         if (!here()) return;
         await beep();
         if (!here()) return;
+        const stream = await getMic(); // again: you may have picked another microphone while listening
+        if (!stream || !here()) return;
         setLb(repeatB, '■ Stop');
         say('● Recording… say it now. It stops by itself, or press Enter.');
         spoken.textContent = '';
@@ -1352,14 +1635,29 @@ const Practice = (() => {
         const avg = Math.round(done.reduce((s, x) => s + x.score, 0) / done.length * 100);
         const perfect = done.filter(x => x.score >= 0.999).length;
         d.append(el('p', 'score', `Done: ${done.length} clips, ${avg}% right on average, ${perfect} perfect.`));
-        // The words you missed most: often the same few sounds.
+        // The words you missed most, with the small words apart: fast speech nearly swallows them,
+        // so they are often what a learner misses, and worth listening for.
         const n = new Map();
         for (const x of done) for (const w of x.missed || []) { const k = strict(w); n.set(k, (n.get(k) || 0) + 1); }
         if (n.size) {
+          const lang = roundLang();
+          const chips = list => {
+            const row = el('div', 'chips');
+            for (const [w, k] of list.sort((a, b) => b[1] - a[1]).slice(0, 30)) row.append(el('span', 'chip', k > 1 ? `${w} ×${k}` : w));
+            return row;
+          };
+          const small = [...n].filter(([w]) => isSmall(w, lang)), other = [...n].filter(([w]) => !isSmall(w, lang));
+          const count = list => list.reduce((p, [, k]) => p + k, 0);
           d.append(el('h2', '', 'Words you missed'));
-          const chips = el('div', 'chips');
-          for (const [w, k] of [...n].sort((a, b) => b[1] - a[1]).slice(0, 30)) chips.append(el('span', 'chip', k > 1 ? `${w} ×${k}` : w));
-          d.append(chips);
+          if (small.length) {
+            d.append(el('h3', '', SMALL[lang] ? 'Small words: articles, prepositions, pronouns…' : 'Short words'), chips(small),
+              el('p', 'muted small', `${count(small)} of your ${count(small) + count(other)} misses. These words are short and unstressed, ` +
+                'so fast speech nearly swallows them: listen for them in the next clips.'));
+          }
+          if (other.length) {
+            if (small.length) d.append(el('h3', '', 'Other words'));
+            d.append(chips(other));
+          }
         }
         const hard = done.filter(x => x.score < 0.9).sort((a, b) => a.score - b.score);
         if (hard.length) {
@@ -1427,19 +1725,33 @@ const Practice = (() => {
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
     const c = S.i < S.order.length ? S.order[S.i] : null;
     if (!c) return;
+    // An ⌥ key that types a letter of the language you practise (ą on a Polish keyboard) or AltGr
+    // on Windows: let it type.
+    if (S.mode === 'dictation' && e.altKey &&
+      ((e.getModifierState && e.getModifierState('AltGraph')) ||
+        (e.key.length === 1 && (ACCENTS[roundLang()] || '').includes(e.key.toLowerCase())))) return;
     const hear = rate => (S.mode === 'dictation' && S.listen ? S.listen(rate) : play(c, rate));
-    if (e.altKey && e.code === 'KeyP') { e.preventDefault(); hear(1); return; }
-    if (e.altKey && e.code === 'KeyL') { e.preventDefault(); hear(0.75); return; }
+    const busy = S.mode === 'shadowing' && S.busy; // listening or recording: no other sound
+    if (e.altKey && e.code === 'KeyP') { e.preventDefault(); if (!busy) hear(1); return; }
+    if (e.altKey && e.code === 'KeyL') { e.preventDefault(); if (!busy) hear(0.75); return; }
     if (S.mode === 'dictation') {
       if (e.altKey && e.code === 'KeyH') { e.preventDefault(); if (S.hint) S.hint(); }
       else if (e.altKey && e.code === 'KeyR') { e.preventDefault(); if (S.retry) S.retry(); }
+      else if (e.altKey && e.code === 'KeyA') { e.preventDefault(); if (S.again) S.again(); }
+      else if (e.key === 'Enter' && !e.isComposing && S.enter && !e.target.matches('textarea, input, select, button')) {
+        e.preventDefault(); // the cursor is not in a field (a click elsewhere on the page)
+        S.enter();
+      }
       return;
     }
-    if (e.target.matches('textarea, input, select')) return;
+    // A ticked box takes no typing, and the microphone list keeps only the keys that choose in it:
+    // Enter and the ⌥ keys still work after a click there.
+    if (e.target.matches('textarea, input:not([type=checkbox])')) return;
+    if (e.target.matches('select') && !e.altKey && e.key !== 'Enter') return;
     if (e.altKey && e.code === 'KeyT') { e.preventDefault(); if (S.toggleTrim) S.toggleTrim(); return; }
     if (S.trimKey && S.trimKey(e)) { e.preventDefault(); return; } // ← / → move a trim edge
-    if (e.altKey && e.code === 'KeyM') { e.preventDefault(); playMine(); }
-    else if (e.altKey && e.code === 'KeyB') { e.preventDefault(); if (S.both) S.both(); }
+    if (e.altKey && e.code === 'KeyM') { e.preventDefault(); if (!busy) playMine(); }
+    else if (e.altKey && e.code === 'KeyB') { e.preventDefault(); if (S.both && !busy) S.both(); }
     else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); if (S.repeatAfter) S.repeatAfter(); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); go(S.i + 1); }
     else if (e.key === 'ArrowLeft' && S.i > 0) { e.preventDefault(); go(S.i - 1); }

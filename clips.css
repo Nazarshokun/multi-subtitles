@@ -115,9 +115,7 @@ body.practicing { overflow: hidden; }
 .practice .popts { font-size: 13px; color: var(--muted); gap: 14px; margin: 6px 0 10px; }
 .practice .popts select { font-size: 13px; }
 .practice .small { font-size: 12px; margin: 2px 0 8px; }
-.practice .wavebox { position: relative; cursor: pointer; margin-top: 8px; }
 .practice .pwave.small { height: 46px; }
-.practice .phead-line { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; opacity: .8; pointer-events: none; }
 .practice .cloze { font-size: 21px; line-height: 2.1; margin: 10px 0; }
 .practice .cloze input { font: inherit; font-size: 19px; padding: 1px 6px; margin: 0 2px; border: 0; border-bottom: 2px solid var(--muted); border-radius: 4px 4px 0 0; background: var(--panel); color: var(--text); }
 .practice .cloze input:focus { outline: none; border-bottom-color: var(--accent); }
@@ -167,6 +165,16 @@ body.practicing { overflow: hidden; }
 .practice .pwave.click { cursor: pointer; touch-action: none; }
 .practice .pbar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; padding: 10px 0 14px; background: var(--bg); border-top: 1px solid var(--line); }
 .practice .pbar .sp { flex: 1; }
-.practice .pbar kbd { margin-left: 6px; font: 11px ui-monospace, Menlo, monospace; color: var(--muted); }
-.practice .pbar .primary kbd { color: rgba(255, 255, 255, .7); }
+.practice button kbd { margin-left: 6px; font: 11px ui-monospace, Menlo, monospace; color: var(--muted); }
+.practice button.primary kbd { color: rgba(255, 255, 255, .7); }
 .practice .shadow .pmsg:empty { display: none; }
+
+/* ---- dictation: pieces, options, words you can click */
+.practice .dict .pwave { margin-top: 8px; }
+.practice .dctl { gap: 6px 8px; }
+.practice .popts.more { margin-top: -4px; }
+.practice .popts .gear { font-size: 13px; }
+.practice .popts .gear.on { color: var(--text); }
+.practice .w.hear { cursor: pointer; }
+.practice .w.hear:hover { outline: 1px solid var(--muted); }
+.practice h3 { font-size: 14px; font-weight: 600; color: var(--muted); margin: 12px 0 6px; }
