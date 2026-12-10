@@ -690,7 +690,7 @@ const Practice = (() => {
     it: new Set(("il lo la i gli le l' un uno una un' di d' a ad da in con su per tra fra " +
       "del dello della dei degli delle dell' al allo alla ai agli alle all' dal dallo dalla dai dagli dalle dall' " +
       "nel nello nella nei negli nelle nell' sul sullo sulla sui sugli sulle sull' col coi " +
-      "mi ti si ci vi ne me te se ce ve li m' t' s' c' v' n' e ed o od ma che non ho hai ha").split(' '))
+      "mi ti si ci vi ne me te se ce ve li m' t' s' c' v' n' e ed o od ma che non ho hai ha è").split(' '))
   };
   const isSmall = (w, lang) => (SMALL[lang] ? SMALL[lang].has(strict(w)) : loose(w).length <= 3);
 
@@ -725,10 +725,10 @@ const Practice = (() => {
     return [...set].sort((a, b) => a.localeCompare(b)).slice(0, 20);
   }
 
-  // Long lines in pieces: a cut at the quietest moment (the pause between words, when there is
-  // one) every 1.2 to 3.2 seconds of speech. Lines with up to about 3.5 s of speech stay whole.
+  // Long lines in pieces: a cut every 1.2 to 3.2 seconds of speech, at a quiet moment. Lines with
+  // up to about 3.5 s of speech stay whole.
   const PIECE_MAX = 3.6;
-  function piecesOf(x, rate) {
+  function piecesOf(x, rate, text = '') {
     const dur = x.length / rate, sp = speechSpan(x, rate, 0);
     if (sp.b - sp.a <= PIECE_MAX) return [{ cut: 0, a: 0, b: dur }];
     const fr = Math.max(1, Math.round(rate / 100)), n = Math.floor(x.length / fr); // 10 ms frames
@@ -745,26 +745,58 @@ const Practice = (() => {
       for (let j = Math.max(0, i - 4); j <= Math.min(n - 1, i + 4); j++) { s += e[j]; k++; }
       sm[i] = s / k;
     }
+    // The quietest moment is often not between words: a double consonant (the tt of "tutto", the
+    // cch of "macchina") is a short silence inside a word, as quiet and as long as a comma's pause.
+    // The text tells them apart, roughly: each word's share of the letters says when it is said,
+    // so where the words end, where a comma or full stop is, and where the double consonants are.
+    const raw = clean(text).split(' ');
+    const toks = raw.map(w => loose(w).replace(/[^\p{L}\p{N}]/gu, ''));
+    const len = toks.map(w => w ? w.length + 1 : 0);
+    const tot = len.reduce((p, q) => p + q, 0) || 1, at = k => sp.a + (sp.b - sp.a) * k / tot;
+    const ends = [], stops = [], doubles = [];
+    for (let k = 0, acc = 0; k < toks.length; k++) {
+      if (!toks[k]) continue;
+      for (const m of toks[k].matchAll(/([bcdfglmnpqrstvz])\1|cq/g)) doubles.push(at(acc + m.index + 1));
+      acc += len[k];
+      if (k < toks.length - 1) (/[,.;:!?…]["»”)]*$/.test(raw[k]) ? stops : ends).push(at(acc));
+    }
+    const dist = (t, list) => list.reduce((d, u) => Math.min(d, Math.abs(t - u)), Infinity);
+    const atPause = i => dist(T(i), stops) <= 0.35;
+    const nearEnd = i => dist(T(i), ends.concat(stops)) <= dist(T(i), doubles);
     const cuts = [];
     for (let s = sp.a; sp.b - s > PIECE_MAX;) {
-      const lo = F(s + 1.2), hi = Math.min(n - 1, F(Math.min(s + 3.2, sp.b - 1)));
-      let best = -1;
-      for (let i = lo; i <= hi; i++) if (best < 0 || sm[i] < sm[best]) best = i;
-      if (best < 0) break;
+      // Pieces of about even length: aim at an even split, look for a quiet moment near it.
+      const left = sp.b - s, even = s + left / Math.max(2, Math.ceil(left / 2.8));
+      const win = d => [F(Math.max(s + 1.2, even - d)), Math.min(n - 1, F(Math.min(s + 3.2, sp.b - 1, even + d)))];
+      let [lo, hi] = win(1);
+      if (hi < lo) break;
+      // At a comma or full stop if there is one; else the quietest moment nearer a word's end
+      // than a double consonant; else simply the quietest.
+      const quietest = ok => {
+        let k = -1;
+        for (let i = lo; i <= hi; i++) if (ok(i) && (k < 0 || sm[i] < sm[k])) k = i;
+        return k;
+      };
+      let best = quietest(atPause);
+      const pause = best >= 0;
+      if (!pause) [lo, hi] = win(0.6);
+      if (best < 0) best = quietest(nearEnd);
+      if (best < 0) best = quietest(() => true);
       // The middle of the quiet stretch around it.
       const q = sm[best] * 1.15 + 1e-4;
       let l = best, r = best;
       while (l > lo && sm[l - 1] <= q) l--;
       while (r < hi && sm[r + 1] <= q) r++;
-      cuts.push(T((l + r) / 2));
-      s = cuts[cuts.length - 1];
+      cuts.push({ t: T((l + r) / 2), pause });
+      s = cuts[cuts.length - 1].t;
     }
-    const edges = [0, ...cuts, dur];
-    // Each piece starts a little before its cut and ends a little after the next: no word loses its edge.
-    return edges.slice(0, -1).map((cut, i) => ({
-      cut,
-      a: i ? Math.max(0, cut - 0.05) : 0,
-      b: i < cuts.length ? Math.min(dur, edges[i + 1] + 0.12) : dur
+    // Each piece starts a little before its cut and ends a little after the next. At a pause that
+    // is enough. Elsewhere the cut may be inside a word, so the pieces overlap by about a syllable
+    // more, and that word is heard whole in both.
+    return [{ t: 0 }, ...cuts].map((c, i) => ({
+      cut: c.t,
+      a: i ? Math.max(0, c.t - (c.pause ? 0.05 : 0.25)) : 0,
+      b: i < cuts.length ? Math.min(dur, cuts[i].t + (cuts[i].pause ? 0.12 : 0.35)) : dur
     }));
   }
 
@@ -941,7 +973,7 @@ const Practice = (() => {
       try { orig = msReadWav(buf); } catch (e) { orig = null; }
       if (!orig || !here()) return;
       span = speechSpan(orig.x, orig.rate, 0);
-      st.pieces = opts.pieces ? piecesOf(orig.x, orig.rate) : null;
+      st.pieces = opts.pieces ? piecesOf(orig.x, orig.rate, c.text) : null;
       showPieces();
     }).catch(() => {});
     S.redraw = paintWave;
@@ -1150,7 +1182,7 @@ const Practice = (() => {
     S.repiece = () => {
       st.extra = listens(); // what you heard so far still counts
       st.per = [];
-      st.pieces = opts.pieces && orig ? piecesOf(orig.x, orig.rate) : null;
+      st.pieces = opts.pieces && orig ? piecesOf(orig.x, orig.rate, c.text) : null;
       st.piece = st.reached = 0;
       showPieces();
     };
