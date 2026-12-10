@@ -19,7 +19,8 @@ It also works in other Chromium browsers (Edge, Brave, Arc, Opera).
 
 Start a video, click the extension icon and tick the languages you want.
 
-- **↑ ↓** put the lines in order, top to bottom.
+- **↑ ↓** put the lines in order, top to bottom. Put the language you're learning first.
+- **Translation: Show / Peek / Hide** sets how the lines after the first are shown. **Peek** blurs them: hold **Shift**, or move the pointer onto a line, to read it. A new line comes blurred again. The menu counts how often you peeked in this video. **Hide** shows only the first line. In both, the translation still goes into clips and Auto-pick. **⌥T** (Alt+T) on the video switches between the three. See [the research](#the-method-and-the-research-behind-it) for why peeking beats reading both lines.
 - The colour square changes a line's colour.
 - **Look** changes the text size, the height of the lines and the background.
 - **Hide the site's own subtitles** stops the same line from showing twice.
@@ -50,7 +51,7 @@ If the lines played in the last 2 minutes, the clip is cut from the recording st
 
 ### Let Claude pick the phrases (Auto-pick)
 
-In the Phrases panel, **✨ Auto-pick** asks Claude to read the whole episode's subtitles and choose the phrases most worth learning: natural, reusable expressions a little above your level, each with a short study note.
+In the Phrases panel, **✨ Auto-pick** asks Claude to read the whole episode's subtitles and choose the phrases most worth learning: natural, reusable expressions a little above your level, each with a short study note. It favours words and expressions that come back several times in the episode: the extension counts them and sends the counts with the lines, because words you meet again stick better. Episode prep and the Claude Code skills use the same counts.
 
 1. Paste your Anthropic API key on the clips page under **Claude (Auto-pick)**. Get one at [console.anthropic.com](https://console.anthropic.com/settings/keys). A run on a full episode costs roughly $0.10–0.30.
 2. In the Phrases panel, click **✨ Auto-pick**, choose your **Level** and how many **Phrases**, and optionally a **Focus** (for example "passato prossimo" or "slang").
@@ -126,7 +127,7 @@ The extension combines a few study methods that language-learning research has t
 
 What this means for using it:
 
-- Keep the language you're learning on top, and look at the translation only when you're lost. On a second viewing, try it without the translation.
+- Keep the language you're learning on top, and look at the translation only when you're lost: **Translation: Peek** makes that the default. On a second viewing, try **Hide**.
 - Save a handful of clips per episode and review them in Anki every day.
 - Shadow for about 10 minutes, a few times a week, and listen back to yourself.
 - The extension trains listening, vocabulary and imitation. To learn to say your own sentences you still need to talk with people.

@@ -7,7 +7,8 @@ const DEFAULTS = {
   fontSize: 4.2,
   bottom: 9,
   bgOpacity: 0.55,
-  hideNative: true
+  hideNative: true,
+  trMode: 'show'
 };
 const PALETTE = ['#ffffff', '#ffe066', '#8fd3ff', '#b8f5c4', '#ffb3c7', '#d7b8ff'];
 const RANK = { sub: 0, cc: 1, tr: 2, asr: 3 };
@@ -155,7 +156,7 @@ function notice() {
 }
 
 function render(force) {
-  const sig = JSON.stringify([settings, available, translations, frames.length, pageError, $('filter').value]);
+  const sig = JSON.stringify([settings, available, translations, frames.length, frames.map(f => f.result.peeks || 0).join(), pageError, $('filter').value]);
   if (!force && sig === lastRenderSig) return;
   lastRenderSig = sig;
 
@@ -164,6 +165,7 @@ function render(force) {
   $('bottom').value = settings.bottom;
   $('bgOpacity').value = settings.bgOpacity;
   $('hideNative').checked = settings.hideNative;
+  renderTr();
 
   const n = notice();
   $('notice').hidden = !n;
@@ -227,10 +229,33 @@ function render(force) {
   if (options.some(o => o.lang === prev)) sel.value = prev;
 }
 
+// Translation: show / peek / hide the lines after the first (content.js draws them).
+function renderTr() {
+  const two = settings.langs.length > 1;
+  $('trRow').hidden = $('trNote').hidden = !two;
+  if (!two) return;
+  for (const r of document.querySelectorAll('input[name=trMode]')) r.checked = r.value === settings.trMode;
+  const top = frames.length ? (frames.find(f => f.result.hasVideo) || frames[0]).result : null;
+  const n = top && top.peeks;
+  $('trNote').textContent = {
+    show: 'Every line is shown. ⌥T on the video switches to Peek or Hide.',
+    peek: 'The lines after the first are blurred: hold Shift or point at one to read it. ' +
+      (n ? `You peeked ${n} time${n === 1 ? '' : 's'} in this video.` : 'No peeks yet in this video.'),
+    hide: 'Only the first line is shown. Clips and Auto-pick still get the translation.'
+  }[settings.trMode] || '';
+}
+
 // ------------------------------------------------------------------ controls
 function bindControls() {
   $('enabled').addEventListener('change', e => { settings.enabled = e.target.checked; save(true); });
   $('hideNative').addEventListener('change', e => { settings.hideNative = e.target.checked; save(true); });
+  for (const r of document.querySelectorAll('input[name=trMode]')) {
+    r.addEventListener('change', () => { if (r.checked) { settings.trMode = r.value; save(true); renderTr(); } });
+  }
+  // ⌥T on the video changes it too: keep this menu (and what it saves) in step.
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area === 'sync' && ch.trMode && ch.trMode.newValue && ch.trMode.newValue !== settings.trMode) { settings.trMode = ch.trMode.newValue; renderTr(); }
+  });
   for (const k of ['fontSize', 'bottom', 'bgOpacity']) {
     $(k).addEventListener('input', e => { settings[k] = Number(e.target.value); save(); });
   }

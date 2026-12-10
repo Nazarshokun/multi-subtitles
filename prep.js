@@ -128,7 +128,7 @@ $('prGo').onclick = async () => {
     prepMsg('This needs your Anthropic API key (clips page → “Claude (Auto-pick)”).\nOr, without a key: record this tab and type /episode-prep in Claude Code.');
     return;
   }
-  const lines = info.lines, key = String(info.key), title = info.title, tab = tabId;
+  const lines = info.lines, recurring = info.recurring, key = String(info.key), title = info.title, tab = tabId;
   prepAbort = new AbortController();
   $('prGo').disabled = true;
   $('prCancel').hidden = false;
@@ -140,6 +140,7 @@ $('prGo').onclick = async () => {
     level: $('agLevel').value,
     count: Number($('prCount').value),
     title,
+    recurring,
     signal: prepAbort.signal
   });
   prepAbort = null;

@@ -19,6 +19,15 @@
     <h2>Showing <small>top to bottom</small></h2>
     <ul id="showing" class="list"></ul>
     <p id="showingEmpty" class="muted">Tick two or more languages below.</p>
+    <div id="trRow" class="trmode" hidden>
+      <span title="Every line after the first one">Translation</span>
+      <div class="seg" role="radiogroup" aria-label="Translation">
+        <label title="Show every line"><input type="radio" name="trMode" value="show"><span>Show</span></label>
+        <label title="Blur the lines after the first: hold Shift or point at them to read them"><input type="radio" name="trMode" value="peek"><span>Peek</span></label>
+        <label title="Show only the first line. The translation still goes into clips and Auto-pick."><input type="radio" name="trMode" value="hide"><span>Hide</span></label>
+      </div>
+    </div>
+    <p id="trNote" class="muted" hidden></p>
   </section>
 
   <section>

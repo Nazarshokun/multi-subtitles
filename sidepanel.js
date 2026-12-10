@@ -419,7 +419,7 @@ $('agGo').onclick = async () => {
   }
   // Claude's line numbers refer to exactly these lines: keep them, since the panel refreshes `info`
   // while Claude works (and the lines can change, e.g. when the subtitle language is switched).
-  const lines = info.lines;
+  const lines = info.lines, recurring = info.recurring;
   const askedFor = { tabId, key: info.key, title: info.title, sig: linesSig(lines) };
   agAbort = new AbortController();
   $('agGo').disabled = true;
@@ -435,6 +435,7 @@ $('agGo').onclick = async () => {
     count: Number($('agCount').value),
     focus: $('agFocus').value.trim(),
     title: info.title,
+    recurring,
     signal: agAbort.signal
   });
   agAbort = null;

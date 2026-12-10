@@ -18,6 +18,7 @@
     bottom: 9,      // % of video height
     bgOpacity: 0.55,
     hideNative: true,
+    trMode: 'show',     // the lines after the first: 'show', 'peek' (blurred until you hold Shift or point at them) or 'hide'
     clipPadBefore: 250, // audio clips: ms kept before / after the line, and a shift for out-of-step sound
     clipPadAfter: 400,
     clipShift: 0
@@ -40,6 +41,10 @@
     for (const [k, { newValue }] of Object.entries(changes)) settings[k] = newValue === undefined ? DEFAULTS[k] : newValue;
     dirty = true;
     lastSig = '';
+    if (changes.trMode) {
+      endPeek();
+      if (document.visibilityState === 'visible' && settings.enabled && settings.langs.length > 1 && getVideo(true)) toast(TR_NOTE[settings.trMode] || '', 2500);
+    }
   });
 
   const toPage = msg => window.postMessage({ [TAG]: 'toPage', ...msg }, '*');
@@ -355,7 +360,9 @@
                 text-shadow: 0 0 3px #000, 0 0 2px #000, 0 1px 2px #000; }
         .line span { background: rgba(0,0,0,var(--bg,.55)); padding:.04em .35em; border-radius:.18em;
                      -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-        .line mark { background:none; color:inherit; text-decoration: underline .12em #4fa3ff; text-underline-offset:.18em; }`;
+        .line mark { background:none; color:inherit; text-decoration: underline .12em #4fa3ff; text-underline-offset:.18em; }
+        .line.veil span { filter: blur(.3em); transition: filter .12s; }
+        .box.peek .line.veil span { filter: none; }`;
       box = document.createElement('div');
       box.className = 'box';
       root.append(style, box);
@@ -451,9 +458,11 @@
     box.style.fontSize = Math.max(12, (r.height * settings.fontSize) / 100) + 'px';
     box.style.setProperty('--bg', String(settings.bgOpacity));
     box.textContent = '';
+    const mode = settings.trMode, veiled = [];
     texts.forEach((txt, i) => {
       if (!txt) return;
       const idx = chosen[i].idx;
+      if (idx > 0 && mode === 'hide') return; // the translation stays loaded (clips and Auto-pick use it), just not shown
       const line = document.createElement('div');
       line.className = 'line';
       line.style.color = settings.colors[idx] || PALETTE[idx % PALETTE.length];
@@ -461,8 +470,97 @@
       if (idx === 0) withPrepMarks(span, txt); else span.textContent = txt;
       line.appendChild(span);
       box.appendChild(line);
+      if (idx > 0 && mode === 'peek') { line.classList.add('veil'); veiled.push(span); }
     });
+    peekLines(veiled);
     visible = true;
+  }
+
+  // ---- peek: with "Translation: Peek" the lines after the first are blurred. Holding Shift, or moving
+  // the pointer onto them, shows them. Each peek that lasts more than a moment is counted, per episode.
+  const TR_NOTE = {
+    show: 'Translation: shown  (⌥T: peek, hide)',
+    peek: 'Translation: blurred. Hold Shift or point at it to peek.  (⌥T: hide)',
+    hide: 'Translation: hidden. Clips still keep it.  (⌥T: show)'
+  };
+  const pk = { key: false, hover: false, on: false, t0: 0, combo: false, saw: false, spans: [], text: '', ptr: null };
+  function setPeek() {
+    const on = settings.trMode === 'peek' && (pk.key || pk.hover);
+    const now = performance.now();
+    if (on && !pk.on) { pk.t0 = now; pk.combo = false; pk.saw = pk.spans.length > 0; }
+    if (!on && pk.on && pk.saw && !pk.combo && now - pk.t0 >= 200) countPeek();
+    pk.on = on;
+    if (box) box.classList.toggle('peek', on);
+  }
+  function endPeek() { if (pk.key || pk.hover) { pk.key = pk.hover = false; setPeek(); } }
+  const overVeil = () => !!pk.ptr && pk.spans.some(s => {
+    const r = s.getBoundingClientRect();
+    return r.width > 0 && pk.ptr.x >= r.left - 8 && pk.ptr.x <= r.right + 8 && pk.ptr.y >= r.top - 8 && pk.ptr.y <= r.bottom + 8;
+  });
+  // Called after each redraw with the blurred lines now on screen.
+  function peekLines(spans) {
+    pk.spans = spans;
+    const text = spans.map(s => s.textContent).join('\n');
+    if (pk.on && spans.length) pk.saw = true;
+    // A new line comes blurred even if the pointer rests where the last one was: move it to peek again.
+    if (pk.hover && (text !== pk.text || !overVeil())) { pk.hover = false; setPeek(); }
+    pk.text = text;
+    if (box) box.classList.toggle('peek', pk.on);
+  }
+  const editable = t => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''));
+  window.addEventListener('keydown', e => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyT' && !editable(e.target)) {
+      if (!settings.enabled || settings.langs.length < 2 || !getVideo()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      settings.trMode = { show: 'peek', peek: 'hide', hide: 'show' }[settings.trMode] || 'show';
+      chrome.storage.sync.set({ trMode: settings.trMode }).catch(() => {});
+      return;
+    }
+    if (settings.trMode !== 'peek') return;
+    if (e.key === 'Shift') {
+      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !editable(e.target)) { pk.key = true; setPeek(); }
+    } else if (pk.key) {
+      pk.combo = true; // Shift was part of a shortcut (Shift+N, Shift+>…): not a peek
+      pk.key = false;
+      setPeek();
+    }
+  }, true);
+  window.addEventListener('keyup', e => { if (e.key === 'Shift' && pk.key) { pk.key = false; setPeek(); } }, true);
+  window.addEventListener('pointermove', e => {
+    pk.ptr = { x: e.clientX, y: e.clientY };
+    if (settings.trMode !== 'peek') return;
+    const over = overVeil();
+    if (over !== pk.hover) { pk.hover = over; setPeek(); }
+  }, { capture: true, passive: true });
+  const unpeek = () => { pk.ptr = null; endPeek(); };
+  window.addEventListener('blur', unpeek);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) unpeek(); });
+  window.addEventListener('pointerout', e => { // the pointer left the page
+    if (e.relatedTarget) return;
+    pk.ptr = null;
+    if (pk.hover) { pk.hover = false; setPeek(); }
+  }, true);
+
+  // How often you looked at the translation, per episode (the extension menu shows it).
+  let peekWrite = Promise.resolve();
+  async function peekCount() {
+    try {
+      await peekWrite;
+      const all = (await chrome.storage.local.get('peeks')).peeks || {};
+      return (all[episodeKey()] || {}).n || 0;
+    } catch (e) { return 0; }
+  }
+  const episodeKey = () => String(currentKey() || location.href);
+  function countPeek() {
+    const k = episodeKey();
+    peekWrite = peekWrite.then(async () => {
+      const all = (await chrome.storage.local.get('peeks')).peeks || {};
+      all[k] = { n: ((all[k] && all[k].n) || 0) + 1, at: Date.now() };
+      const keys = Object.keys(all);
+      if (keys.length > 100) keys.sort((a, b) => all[a].at - all[b].at).slice(0, keys.length - 100).forEach(x => delete all[x]);
+      await chrome.storage.local.set({ peeks: all });
+    }).catch(() => {});
   }
 
   function frame() {
@@ -501,6 +599,7 @@
       needsTemplate: !!(e && e.needsTemplate && e.tracks.length),
       key: currentKey(),
       keys: [...tracksByKey.keys()],
+      peeks: await peekCount(),
       diag: pageDiag
     };
   }
@@ -899,7 +998,30 @@
     }
     const others = sels.slice(1).map(sel => cuesOf(sel));
     for (const l of lines) l.tr = others.map(cs => overlapText(cs, l.start, l.end)).filter(Boolean).join('\n');
-    return { ...base, langs: sels.map(x => x.track.lang), lines };
+    return { ...base, langs: sels.map(x => x.track.lang), lines, recurring: recurring(lines) };
+  }
+
+  // Words and two-word expressions heard in 3 or more lines of the episode, as [text, lines]:
+  // Auto-pick and Episode prep favour what comes back, since meeting a word again helps it stick.
+  function recurring(lines) {
+    const words = new Map(), pairs = new Map();
+    const add = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+    for (const l of lines) {
+      if (/[♪♫]/.test(l.text)) continue; // song lyrics
+      const t = l.text.toLowerCase().replace(/\[[^\]]*\]|\([^)]*\)/g, ' '); // [laughs], (sighs)
+      const seenW = new Set(), seenP = new Set();
+      for (const part of t.split(/[.!?…;:\n]+/)) { // an expression doesn't run across sentences
+        const toks = part.match(/\p{L}+(?:['’]\p{L}+)*['’]?/gu) || []; // keeps c'è, l'ho, po'
+        toks.forEach((tok, i) => {
+          for (const w of tok.split(/['’]/)) if ([...w].length >= 3) seenW.add(w);
+          if (i) seenP.add(toks[i - 1] + ' ' + tok);
+        });
+      }
+      seenW.forEach(w => add(words, w));
+      seenP.forEach(p => add(pairs, p));
+    }
+    const top = (m, n) => [...m].filter(([, k]) => k >= 3).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n);
+    return top(words, 250).concat(top(pairs, 60)).sort((a, b) => b[1] - a[1]);
   }
 
   async function preview(start, end) {

@@ -905,7 +905,6 @@ const Practice = (() => {
   }
 
   // ---------------------------------------------------------------- shadowing
-  // ---------------------------------------------------------------- shadowing
   // A wave you can click (play from there) or drag over (play that part on a loop; a click on it
   // stops the loop). A moving line shows where the sound is while it plays; spots can be shaded.
   function waveView(canvas, color, onPick) {

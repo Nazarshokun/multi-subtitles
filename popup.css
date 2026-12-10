@@ -82,4 +82,13 @@ input[type=search] { width: 100%; padding: 5px 8px; }
 #recBtn.on { border-color: var(--accent); color: #ff8a8a; }
 kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; background: var(--panel); }
 button:disabled { opacity: .3; cursor: default; }
+
+.trmode { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+.seg label { cursor: pointer; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: block; padding: 3px 10px; background: var(--panel); border-left: 1px solid var(--line); }
+.seg label:first-child span { border-left: 0; }
+.seg input:checked + span { background: var(--accent); color: #fff; }
+.seg input:focus-visible + span { outline: 2px solid #fff; outline-offset: -2px; }
 button:disabled:hover { border-color: var(--line); }

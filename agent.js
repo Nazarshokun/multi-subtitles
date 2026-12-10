@@ -33,7 +33,14 @@ const langName = code => LANG_NAMES[String(code || '').toLowerCase().split(/[-_]
 
 const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
-function prompt({ lines, langs, level, count, focus, title }) {
+// The episode's recurring words and expressions (from the page: [text, number of lines]), for the prompt.
+function recurringNote(recurring) {
+  if (!Array.isArray(recurring) || !recurring.length) return '';
+  return '\n\nWords and expressions that come back in this episode (in how many lines):\n' +
+    recurring.map(([w, n]) => `${w} ${n}`).join(', ');
+}
+
+function prompt({ lines, langs, level, count, focus, title, recurring }) {
   const target = langName(langs[0]);
   const support = langs.length > 1 ? langName(langs[1]) : 'English';
   const listing = lines
@@ -47,6 +54,7 @@ Each subtitle line is numbered and shows its start time, length, the ${target} t
 Choose the phrases most worth turning into listening cards:
 - Natural, reusable things people really say: everyday expressions, idioms, useful verb forms, common reactions.
 - A little above the learner's level, so they learn something, but understandable with the translation.
+- Prefer phrases with a word or expression that comes back several times in this episode (counts after the lines) and is new at this level: hearing it again while watching helps it stick. Ignore the counts of words the learner surely knows.
 - A phrase is one line, or 2-3 consecutive lines that together form one complete utterance by one speaker (an exchange of two short lines is fine). Keep each phrase under about 12 seconds.
 - Skip song lyrics, names-only lines, sound descriptions like [laughs], on-screen text, lines that just repeat an earlier pick, and anything too long or too dense to hear clearly.
 - Spread the picks across the episode, and never let two picks share a line.
@@ -54,7 +62,7 @@ Write "why" and "note" in ${support}, briefly (note: at most about 20 words).`;
   const user = `Episode: ${title || 'unknown'}
 Choose ${count} phrases.${focus ? `\nThe learner especially wants: ${focus}` : ''}
 
-${listing}`;
+${listing}${recurringNote(recurring)}`;
   return { system, user };
 }
 
@@ -70,10 +78,10 @@ function friendly(err) {
 
 // lines: [{ start, end, text, tr }] from the page. Returns { picks: [{ first, last, why, note }] } with picks checked
 // against the lines (valid numbers, no overlaps, not too long), or { error }.
-async function autoPick({ apiKey, lines, langs, level, count, focus, title, signal }) {
+async function autoPick({ apiKey, lines, langs, level, count, focus, title, recurring, signal }) {
   if (!apiKey) return { error: 'noKey' };
   if (!lines || !lines.length) return { error: 'No subtitle lines to choose from.' };
-  const { system, user } = prompt({ lines, langs, level, count, focus, title });
+  const { system, user } = prompt({ lines, langs, level, count, focus, title, recurring });
   const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
   let res;
   try {
@@ -139,7 +147,7 @@ const PREP_SCHEMA = {
   additionalProperties: false
 };
 
-function prepPrompt({ lines, langs, level, count, title }) {
+function prepPrompt({ lines, langs, level, count, title, recurring }) {
   const target = langName(langs[0]);
   const support = langs.length > 1 ? langName(langs[1]) : 'English';
   const listing = lines
@@ -150,21 +158,21 @@ The learner is studying ${target} at CEFR level ${level}. They know ${support}.
 Each subtitle line is numbered and shows its start time, the ${target} text and, after "=>", a ${support} translation.
 
 Choose the words and short phrases from this episode that would most likely stop this learner from understanding it:
-- Above their level but important here: they come back several times, or a scene depends on them.
+- Above their level but important here: they come back several times (the counts after the lines say how often), or a scene depends on them.
 - Idioms and fixed expressions whose meaning isn't the sum of the words; false friends; common verbs in a form the learner may not recognise.
 - Not names, not words the learner surely knows at ${level}, not rare words that appear once and don't matter.
 - "forms" lists the exact spellings used in the lines (as written there, e.g. "sposarti" for "sposarsi"), so they can be found in the subtitles.
 - "line" is the line where the term is heard most clearly, preferably a short one.
 Write "meaning" and "why" in ${support}, briefly. Order the items by when they first appear.`;
-  const user = `Episode: ${title || 'unknown'}\nChoose ${count} words or phrases.\n\n${listing}`;
+  const user = `Episode: ${title || 'unknown'}\nChoose ${count} words or phrases.\n\n${listing}${recurringNote(recurring)}`;
   return { system, user };
 }
 
 // Returns { items: [{ term, forms, lemma, meaning, why, start, end, example }] } or { error }.
-async function episodePrep({ apiKey, lines, langs, level, count, title, signal }) {
+async function episodePrep({ apiKey, lines, langs, level, count, title, recurring, signal }) {
   if (!apiKey) return { error: 'noKey' };
   if (!lines || !lines.length) return { error: 'No subtitle lines yet.' };
-  const { system, user } = prepPrompt({ lines, langs, level, count, title });
+  const { system, user } = prepPrompt({ lines, langs, level, count, title, recurring });
   const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
   let res;
   try {
