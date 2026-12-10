@@ -41,10 +41,7 @@
     for (const [k, { newValue }] of Object.entries(changes)) settings[k] = newValue === undefined ? DEFAULTS[k] : newValue;
     dirty = true;
     lastSig = '';
-    if (changes.trMode) {
-      endPeek();
-      if (document.visibilityState === 'visible' && settings.enabled && settings.langs.length > 1 && getVideo(true)) toast(TR_NOTE[settings.trMode] || '', 2500);
-    }
+    if (changes.trMode) endPeek();
   });
 
   const toPage = msg => window.postMessage({ [TAG]: 'toPage', ...msg }, '*');
@@ -410,6 +407,7 @@
     if (hostEl && visible) hostEl.setAttribute('style', 'display:none!important');
     visible = false;
     lastSig = '';
+    peekLines([]);
   }
 
   function updateNativeStyle() {
@@ -462,7 +460,7 @@
     texts.forEach((txt, i) => {
       if (!txt) return;
       const idx = chosen[i].idx;
-      if (idx > 0 && mode === 'hide') return; // the translation stays loaded (clips and Auto-pick use it), just not shown
+      if (i > 0 && mode === 'hide') return; // the translation stays loaded (clips and Auto-pick use it), just not shown
       const line = document.createElement('div');
       line.className = 'line';
       line.style.color = settings.colors[idx] || PALETTE[idx % PALETTE.length];
@@ -470,7 +468,7 @@
       if (idx === 0) withPrepMarks(span, txt); else span.textContent = txt;
       line.appendChild(span);
       box.appendChild(line);
-      if (idx > 0 && mode === 'peek') { line.classList.add('veil'); veiled.push(span); }
+      if (i > 0 && mode === 'peek') { line.classList.add('veil'); veiled.push(span); }
     });
     peekLines(veiled);
     visible = true;
@@ -483,7 +481,7 @@
     peek: 'Translation: blurred. Hold Shift or point at it to peek.  (⌥T: hide)',
     hide: 'Translation: hidden. Clips still keep it.  (⌥T: show)'
   };
-  const pk = { key: false, hover: false, on: false, t0: 0, combo: false, saw: false, spans: [], text: '', ptr: null };
+  const pk = { key: false, keyAt: 0, hover: false, on: false, t0: 0, combo: false, saw: false, spans: [], text: '', ptr: null };
   function setPeek() {
     const on = settings.trMode === 'peek' && (pk.key || pk.hover);
     const now = performance.now();
@@ -507,24 +505,32 @@
     pk.text = text;
     if (box) box.classList.toggle('peek', pk.on);
   }
-  const editable = t => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''));
+  // The element that really has the focus, also inside a web component (its shadow root).
+  const editable = e => {
+    const t = (e.composedPath && e.composedPath()[0]) || e.target;
+    return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''));
+  };
   window.addEventListener('keydown', e => {
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyT' && !editable(e.target)) {
-      if (!settings.enabled || settings.langs.length < 2 || !getVideo()) return;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyT' && !editable(e)) {
+      if (!settings.enabled || settings.langs.length < 2 || !visible || chosen.length < 2) return; // only where the lines are drawn
       e.preventDefault();
       e.stopPropagation();
+      if (e.repeat) return; // holding ⌥T changes it once
       settings.trMode = { show: 'peek', peek: 'hide', hide: 'show' }[settings.trMode] || 'show';
+      endPeek();
+      lastSig = '';
       chrome.storage.sync.set({ trMode: settings.trMode }).catch(() => {});
+      toast(TR_NOTE[settings.trMode], 2500);
       return;
     }
     if (settings.trMode !== 'peek') return;
     if (e.key === 'Shift') {
-      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !editable(e.target)) { pk.key = true; setPeek(); }
-    } else if (pk.key) {
-      pk.combo = true; // Shift was part of a shortcut (Shift+N, Shift+>…): not a peek
+      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !editable(e)) { pk.key = true; pk.keyAt = performance.now(); setPeek(); }
+    } else if (pk.key && performance.now() - pk.keyAt < 400) {
+      pk.combo = true; // Shift then a key straight away is a shortcut (Shift+N, Shift+>…), not a peek
       pk.key = false;
       setPeek();
-    }
+    } // after a longer hold, Space or ← (pause, rewind) don't end the peek
   }, true);
   window.addEventListener('keyup', e => { if (e.key === 'Shift' && pk.key) { pk.key = false; setPeek(); } }, true);
   window.addEventListener('pointermove', e => {
@@ -1011,9 +1017,12 @@
       const t = l.text.toLowerCase().replace(/\[[^\]]*\]|\([^)]*\)/g, ' '); // [laughs], (sighs)
       const seenW = new Set(), seenP = new Set();
       for (const part of t.split(/[.!?…;:\n]+/)) { // an expression doesn't run across sentences
-        const toks = part.match(/\p{L}+(?:['’]\p{L}+)*['’]?/gu) || []; // keeps c'è, l'ho, po'
+        const toks = part.match(/[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*['’]?/gu) || []; // keeps c'è, l'ho, po'
         toks.forEach((tok, i) => {
-          for (const w of tok.split(/['’]/)) if ([...w].length >= 3) seenW.add(w);
+          const bits = tok.split(/['’]/);
+          // dell'anno → "anno"; but don't, c'è, po' stay whole (the part after the apostrophe is tiny)
+          const ws = bits.length > 1 && [...bits[bits.length - 1]].length <= 2 ? [tok] : bits;
+          for (const w of ws) if ([...w].length >= 3) seenW.add(w);
           if (i) seenP.add(toks[i - 1] + ' ' + tok);
         });
       }

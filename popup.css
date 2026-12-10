@@ -85,7 +85,7 @@ button:disabled { opacity: .3; cursor: default; }
 
 .trmode { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
-.seg label { cursor: pointer; }
+.seg label { position: relative; cursor: pointer; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
 .seg span { display: block; padding: 3px 10px; background: var(--panel); border-left: 1px solid var(--line); }
 .seg label:first-child span { border-left: 0; }
