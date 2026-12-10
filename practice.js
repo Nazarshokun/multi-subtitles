@@ -4,7 +4,7 @@
 //  - Shadowing: hear a clip, repeat it into the microphone, then play the original and your version
 //    one after the other and compare their shapes. Your recordings stay in this page only.
 // Uses the clips page's helpers (clips.js): $, el, shown, urlOf, stopPlaying, render.
-/* global $, el, shown, urlOf, stopPlaying, render, MSClips, msReadWav, msWav */
+/* global $, el, shown, urlOf, stopPlaying, render, MSClips, msReadWav, msWav, trimChanges, storeClip, closeEditor */
 'use strict';
 
 const Practice = (() => {
@@ -401,6 +401,172 @@ const Practice = (() => {
     }
   }
 
+  // ---------------------------------------------------------------- trim (in Shadowing)
+  // Cut a breath, noise or a neighbour's words off the start or end of the clip, right where you
+  // practise it. Save replaces the clip's sound and updates its Anki card; the first untrimmed sound
+  // is kept, so "Restore the original sound" (here or on the clips page) brings it back.
+  // Trimming can only shorten a clip: sound that was never recorded can't be added.
+  function trimmer(c, onSaved, onCancel) {
+    const box = el('div', 'trim');
+    const canvas = el('canvas', 'pwave twave');
+    const aOut = el('output'), bOut = el('output'), lenOut = el('span', 'muted');
+    const msg = el('p', 'muted small', 'Drag the white edges, or use − / +. ← / → move the edge you touched last by 0.05 s (Shift: 0.01 s).');
+    let T = null;   // { x, rate, a, b, dur, speech, last, restored }
+    let url = null; // WAV of the kept part, for playing
+    const nud = (label, k, d) => btn(label, `${k === 'a' ? 'Start' : 'End'} ${d < 0 ? 'earlier' : 'later'} by ${Math.abs(d)} s (Shift: 0.01 s)`,
+      e => { if (T) { T.last = k; setEdge(k, T[k] + (e.shiftKey ? d / 10 : d)); } }, 'nudge');
+    const times = el('div', 'row times');
+    const g1 = el('span', 'grp'), g2 = el('span', 'grp');
+    g1.append('Start ', nud('−', 'a', -0.1), aOut, nud('+', 'a', 0.1));
+    g2.append('End ', nud('−', 'b', -0.1), bOut, nud('+', 'b', 0.1));
+    times.append(g1, g2, lenOut);
+
+    const tools = el('div', 'row');
+    tools.append(
+      btn('▶ Kept part', 'Play what will be kept', () => T && playKept(T.a, T.b)),
+      btn('▶ First 1.5 s', 'Check the start', () => T && playKept(T.a, Math.min(T.b, T.a + 1.5))),
+      btn('▶ Last 1.5 s', 'Check the end', () => T && playKept(Math.max(T.a, T.b - 1.5), T.b)),
+      btn('Fit to the speech', 'Move both edges to where the speech starts and ends (check by ear: music or noise can fool it)', () => {
+        if (!T) return;
+        T.a = T.speech.a; T.b = T.speech.b; update();
+      }),
+      btn('Reset', 'Keep the whole clip again', () => { if (T) { T.a = 0; T.b = T.dur; update(); } })
+    );
+    const acts = el('div', 'row');
+    const saveB = btn(c.anki ? 'Save (and update Anki)' : 'Save', 'Keep only the part between the edges', () => save(), 'primary');
+    const cancelB = btn('Cancel', 'Close without changing the clip', () => { forget(); onCancel(); });
+    acts.append(saveB, cancelB);
+    if (c.audioOriginal) {
+      acts.append(btn('Restore the original sound', 'Load the sound as it was first recorded (nothing changes until Save)', async () => {
+        try { await load(c.audioOriginal, true); msg.textContent = 'This is the original sound. Save to keep it, or Cancel.'; } catch (e) { msg.textContent = "Can't load it: " + ((e && e.message) || e); }
+      }, 'link'));
+    }
+    box.append(canvas, times, tools, acts, msg);
+
+    async function load(blob, restored) {
+      const { x, rate } = msReadWav(await blob.arrayBuffer());
+      const dur = x.length / rate;
+      T = { x, rate, a: 0, b: dur, dur, speech: speechSpan(x, rate, 0), last: 'b', restored: !!restored };
+      peaks = null;
+      update();
+    }
+
+    let peaks = null;
+    function draw(at) {
+      if (!T) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h || !peaks) {
+        canvas.width = w; canvas.height = h;
+        peaks = new Float32Array(w);
+        const per = T.x.length / w;
+        let top = 1e-4;
+        for (let i = 0; i < w; i++) {
+          let m = 0;
+          for (let j = Math.floor(i * per), e = Math.floor((i + 1) * per); j < e; j++) m = Math.max(m, Math.abs(T.x[j]));
+          peaks[i] = m; top = Math.max(top, m);
+        }
+        for (let i = 0; i < w; i++) peaks[i] /= top;
+      }
+      const g = canvas.getContext('2d');
+      g.clearRect(0, 0, w, h);
+      const xa = T.a / T.dur * w, xb = T.b / T.dur * w;
+      for (let i = 0; i < w; i++) {
+        const y = Math.max(1, peaks[i] * h * 0.46);
+        const kept = i >= xa && i <= xb;
+        g.fillStyle = kept ? '#e50914' : '#6b6e78';
+        g.globalAlpha = kept ? 1 : 0.45;
+        g.fillRect(i, h / 2 - y, 1, y * 2);
+      }
+      g.globalAlpha = 0.55;
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, xa, h);
+      g.fillRect(xb, 0, w - xb, h);
+      g.globalAlpha = 1;
+      g.fillStyle = '#fff';
+      for (const xx of [xa, xb]) { g.fillRect(Math.round(xx) - dpr, 0, 2 * dpr, h); g.fillRect(Math.round(xx) - 5 * dpr, 0, 10 * dpr, 6 * dpr); }
+      if (at != null) { g.fillStyle = '#ffd24a'; g.fillRect(Math.round(at / T.dur * w), 0, dpr, h); }
+    }
+    function update() {
+      if (!T) return;
+      aOut.textContent = T.a.toFixed(2) + ' s';
+      bOut.textContent = T.b.toFixed(2) + ' s';
+      const whole = T.a <= 0.0005 && T.b >= T.dur - 0.0005;
+      lenOut.textContent = whole ? `whole clip, ${T.dur.toFixed(2)} s` : `keeps ${(T.b - T.a).toFixed(2)} of ${T.dur.toFixed(2)} s`;
+      saveB.disabled = whole && !T.restored;
+      draw();
+    }
+    function setEdge(k, t) {
+      T[k] = k === 'a' ? Math.max(0, Math.min(t, T.b - 0.1)) : Math.min(T.dur, Math.max(t, T.a + 0.1));
+      update();
+    }
+
+    // Plays a..b of the sound being trimmed, with a moving line on the wave.
+    function playKept(a, b) {
+      forget();
+      const i0 = Math.floor(a * T.rate), i1 = Math.ceil(b * T.rate);
+      url = URL.createObjectURL(msWav(T.x.subarray(i0, i1), T.rate));
+      const p = playUrl(url), my = playSeq, mine = T;
+      (function tick() {
+        if (T !== mine || playSeq !== my) { draw(); return; }
+        draw(a + player.currentTime);
+        if (!player.paused) requestAnimationFrame(tick); else draw();
+      })();
+      return p;
+    }
+    function forget() { if (url) { stopSound(); URL.revokeObjectURL(url); url = null; } }
+
+    let drag = null;
+    const timeAt = e => { const r = canvas.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * T.dur; };
+    canvas.addEventListener('pointerdown', e => {
+      if (!T) return;
+      const t = timeAt(e);
+      drag = T.last = Math.abs(t - T.a) <= Math.abs(t - T.b) ? 'a' : 'b';
+      canvas.setPointerCapture(e.pointerId);
+      setEdge(drag, t);
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!T) return;
+      if (drag) { setEdge(drag, timeAt(e)); return; }
+      const t = timeAt(e), r = canvas.getBoundingClientRect();
+      canvas.style.cursor = Math.min(Math.abs(t - T.a), Math.abs(t - T.b)) / T.dur * r.width < 10 ? 'ew-resize' : 'pointer';
+    });
+    canvas.addEventListener('pointercancel', () => { drag = null; });
+    canvas.addEventListener('pointerup', () => {
+      if (!drag) return;
+      const k = drag;
+      drag = null;
+      if (k === 'a') playKept(T.a, Math.min(T.b, T.a + 1.5)); else playKept(Math.max(T.a, T.b - 1.5), T.b); // hear the edge you moved
+    });
+
+    async function save() {
+      if (!T) return;
+      const whole = T.a <= 0.0005 && T.b >= T.dur - 0.0005;
+      const changes = !whole ? trimChanges(c, T.x, T.rate, T.a, T.b)
+        : T.restored && c.audioOriginal ? { audio: c.audioOriginal, audioOriginal: null, duration: T.dur } : null;
+      if (!changes) return;
+      forget();
+      saveB.disabled = cancelB.disabled = true;
+      msg.textContent = 'Saving…';
+      try {
+        const ankiNote = await storeClip(c, changes);
+        onSaved((whole ? 'The original sound is back.' : `✂ Trimmed to ${c.duration.toFixed(2)} s.`) + ankiNote);
+      } catch (e) {
+        msg.textContent = 'Not saved: ' + ((e && e.message) || e);
+        saveB.disabled = cancelB.disabled = false;
+      }
+    }
+
+    // ← / → nudge the edge touched last.
+    function key(e) {
+      if (!T || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return false;
+      setEdge(T.last, T[T.last] + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.01 : 0.05));
+      return true;
+    }
+    const changed = () => !!T && (T.restored || T.a > 0.0005 || T.b < T.dur - 0.0005);
+    return { box, load: () => load(c.audio, false), key, forget, changed, redraw: () => draw() };
+  }
+
   // ---------------------------------------------------------------- page
   const btn = (label, title, fn, cls) => {
     const b = el('button', cls || '', label);
@@ -414,6 +580,7 @@ const Practice = (() => {
 
   function open(mode) {
     stopPlaying();
+    closeEditor(true); // the clips page's own trim editor would keep the old sound
     let order = shown().slice();
     if (!order.length) return;
     if (mode === 'dictation' && opts.weak) {
@@ -430,6 +597,7 @@ const Practice = (() => {
   }
 
   function close() {
+    if (S && S.trimForget) S.trimForget();
     stopRec();
     stopSound();
     forgetMine();
@@ -442,6 +610,7 @@ const Practice = (() => {
   }
 
   function go(i) {
+    if (S.trimForget) S.trimForget();
     stopRec();
     stopSound();
     S.i = i;
@@ -782,6 +951,7 @@ const Practice = (() => {
   // ---------------------------------------------------------------- shadowing
   function shadowing(c) {
     S.cur = c;
+    S.trimKey = S.toggleTrim = S.trimForget = S.trimRedraw = null;
     const view = S.view = {};
     forgetMine();
     const body = el('div', 'pbody');
@@ -797,11 +967,45 @@ const Practice = (() => {
 
     const ctl = el('div', 'row');
     const repeatB = btn('● Repeat after it', 'Plays the clip, beeps, then records you (Enter). Enter again stops.', () => repeatAfter(), 'primary');
+    const trimB = btn('✂ Trim', 'Cut the start or end of this clip here (⌥T). Saves the clip and updates its Anki card.', () => toggleTrim());
     ctl.append(
       btn('▶ Original', '⌥P', () => play(c)),
       btn('🐢 0.75×', '⌥L', () => play(c, 0.75)),
-      repeatB
+      repeatB,
+      trimB
     );
+    const trimHold = el('div', '');
+    let trim = null;
+    const here = () => !!S && S.view === view; // still showing this clip
+    function closeTrim() {
+      if (trim) trim.forget();
+      trim = null;
+      if (!here()) return;
+      S.trimKey = S.trimRedraw = null;
+      trimHold.textContent = '';
+      trimB.classList.remove('on');
+      wl1.hidden = cv1.hidden = false;
+      redraw();
+    }
+    async function toggleTrim() {
+      if (trim) { closeTrim(); return; }
+      if (S.busy) { say('Finish the recording first, then trim.'); return; }
+      stopSound();
+      trim = trimmer(c, note => {
+        if (!here()) return; // you moved on while it saved: the clip is saved all the same
+        closeTrim();
+        loadOrig();
+        say(note + ' Practise it again: ● Repeat after it.');
+      }, closeTrim);
+      trimHold.append(trim.box);
+      trimB.classList.add('on');
+      wl1.hidden = cv1.hidden = true; // the trimmer shows the whole original
+      S.trimKey = trim.key;
+      S.trimRedraw = trim.redraw;
+      try { await trim.load(); } catch (e) { if (here()) { closeTrim(); say("Can't trim this clip: " + ((e && e.message) || e)); } }
+    }
+    S.toggleTrim = toggleTrim;
+    S.trimForget = () => { if (trim) trim.forget(); };
 
     const wl1 = el('div', 'wlabel', 'Original');
     const cv1 = el('canvas', 'pwave');
@@ -868,18 +1072,23 @@ const Practice = (() => {
     back.disabled = S.i === 0;
     nav.append(back, btn('Next →', '→', () => go(S.i + 1)));
 
-    body.append(showT, text, tr, micRow, srRow, ctl, wl1, cv1, wl2, cv2, wl3, cv3, cmp, msgEl, spoken, nav);
+    body.append(showT, text, tr, micRow, srRow, ctl, trimHold, wl1, cv1, wl2, cv2, wl3, cv3, cmp, msgEl, spoken, nav);
 
     // Both sides are compared by their speech only: the clip also holds padding and pauses around it.
     let orig = null;
-    c.audio.arrayBuffer().then(buf => {
-      try {
-        orig = msReadWav(buf);
-        orig.span = speechSpan(orig.x, orig.rate, 0);
-        orig.pitch = pitchTrack(orig.x, orig.rate, orig.span.a, orig.span.b);
-      } catch (e) { orig = null; }
-      redraw();
-    });
+    function loadOrig() {
+      const audio = c.audio;
+      return audio.arrayBuffer().then(buf => {
+        if (c.audio !== audio) return; // trimmed meanwhile
+        try {
+          orig = msReadWav(buf);
+          orig.span = speechSpan(orig.x, orig.rate, 0);
+          orig.pitch = pitchTrack(orig.x, orig.rate, orig.span.a, orig.span.b);
+        } catch (e) { orig = null; }
+        redraw();
+      });
+    }
+    loadOrig();
     const origSpeech = () => (orig ? orig.span.b - orig.span.a : c.duration || 0);
     function redraw() {
       if (!S || S.cur !== c) return;
@@ -907,6 +1116,8 @@ const Practice = (() => {
     async function repeatAfter() {
       if (S.rec) { stopRec(); return; }
       if (S.busy) return;
+      if (trim && trim.changed()) { say('Save or cancel the trim first.'); return; }
+      if (trim) closeTrim(); // practise the clip as it is saved
       S.busy = true;
       try {
         const stream = await getMic();
@@ -1055,6 +1266,8 @@ const Practice = (() => {
     return d;
   }
 
+  window.addEventListener('resize', () => { if (S && S.trimRedraw) S.trimRedraw(); });
+
   // ---------------------------------------------------------------- keys
   document.addEventListener('keydown', e => {
     if (!S) return;
@@ -1070,6 +1283,8 @@ const Practice = (() => {
       return;
     }
     if (e.target.matches('textarea, input, select')) return;
+    if (e.altKey && e.code === 'KeyT') { e.preventDefault(); if (S.toggleTrim) S.toggleTrim(); return; }
+    if (S.trimKey && S.trimKey(e)) { e.preventDefault(); return; } // ← / → move a trim edge
     if (e.altKey && e.code === 'KeyM') { e.preventDefault(); playMine(); }
     else if (e.altKey && e.code === 'KeyB') { e.preventDefault(); if (S.both) S.both(); }
     else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); if (S.repeatAfter) S.repeatAfter(); }

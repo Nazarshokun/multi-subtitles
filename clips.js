@@ -298,6 +298,7 @@ function editorFor(c) {
     if (drag) setEdge(drag, timeAt(e));
     else { const t = timeAt(e), r = canvas.getBoundingClientRect(); canvas.style.cursor = Math.min(Math.abs(t - ed.a), Math.abs(t - ed.b)) / dur() * r.width < 10 ? 'ew-resize' : 'pointer'; }
   });
+  canvas.addEventListener('pointercancel', () => { drag = null; });
   canvas.addEventListener('pointerup', () => {
     if (!drag) return;
     const k = drag;
@@ -338,6 +339,27 @@ function playSelection(a, b) {
   requestAnimationFrame(tickDraw);
 }
 
+// The changes that keep only a..b (seconds) of the sound x, with short fades. The first untrimmed
+// sound is kept once, so it can be restored later. Shared with Shadowing (practice.js).
+function trimChanges(c, x, rate, a, b) {
+  const i0 = Math.max(0, Math.round(a * rate)), i1 = Math.min(x.length, Math.round(b * rate));
+  const y = msFade(x.slice(i0, i1), rate);
+  const ch = { audio: msWav(y, rate), duration: y.length / rate };
+  if (!c.audioOriginal) ch.audioOriginal = c.audio;
+  return ch;
+}
+// Stores the changes, drops the cached sound and updates the Anki card. Returns a note about Anki.
+async function storeClip(c, changes) {
+  const clip = await MSClips.update(c.id, changes);
+  if (!clip) throw new Error('this clip was deleted.');
+  Object.assign(c, clip);
+  const listed = clips.find(x => x.id === c.id); // the page may have reloaded its list meanwhile
+  if (listed && listed !== c) Object.assign(listed, clip);
+  if (urls.has(c.id)) { URL.revokeObjectURL(urls.get(c.id)); urls.delete(c.id); }
+  if (!c.anki || !changes.audio && !('text' in changes)) return '';
+  try { await MSAnki.updateClip(c, settings); return ' The Anki card was updated too.'; } catch (e) { return ' Anki not updated: ' + ((e && e.message) || e); }
+}
+
 async function saveEdit(c) {
   stopSelection();
   const i0 = Math.round(ed.a * ed.rate), i1 = Math.round(ed.b * ed.rate);
@@ -348,22 +370,19 @@ async function saveEdit(c) {
     translations: ed.tr.trim() ? [{ lang: ((c.translations || [])[0] || {}).lang || '', text: ed.tr.trim() }] : []
   };
   if (trimmed) {
-    const y = msFade(ed.x.slice(i0, i1), ed.rate);
-    changes.audio = msWav(y, ed.rate);
-    changes.duration = y.length / ed.rate;
-    if (!c.audioOriginal) changes.audioOriginal = c.audio;
+    Object.assign(changes, trimChanges(c, ed.x, ed.rate, ed.a, ed.b));
   } else if (restored) {
     changes.audio = c.audioOriginal;
     changes.audioOriginal = null;
     changes.duration = ed.x.length / ed.rate;
   }
-  const clip = await MSClips.update(c.id, changes);
-  Object.assign(c, clip);
-  if (urls.has(c.id)) { URL.revokeObjectURL(urls.get(c.id)); urls.delete(c.id); }
-  let note = trimmed ? `Trimmed to ${c.duration.toFixed(2)} s.` : restored ? 'The original sound is back.' : 'Text saved.';
-  if (c.anki) {
-    try { await MSAnki.updateClip(c, settings); note += ' The Anki card was updated too.'; } catch (e) { note += ' Anki not updated: ' + ((e && e.message) || e); }
+  let ankiNote;
+  try { ankiNote = await storeClip(c, changes); } catch (e) {
+    ed.msg = 'Not saved: ' + ((e && e.message) || e);
+    render();
+    return;
   }
+  const note = (trimmed ? `Trimmed to ${c.duration.toFixed(2)} s.` : restored ? 'The original sound is back.' : 'Text saved.') + ankiNote;
   ed = null;
   render();
   $('bulkMsg').textContent = note;
@@ -551,7 +570,7 @@ async function main() {
   bindView();
   await load();
   // New clips saved while this page is open show up when you come back to it.
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !playing) load(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !playing && !document.body.classList.contains('practicing')) load(); });
 }
 
 main();

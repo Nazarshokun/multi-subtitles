@@ -87,6 +87,7 @@ On the clips page you can:
   - **Check my words** (optional): Chrome's speech recognition writes down what you said and marks each word of the sentence as recognised or missed, like a dictation you speak. It uses the system's default microphone, and Chrome sends the sound to Google for this, so it is off until you tick it. The recognizer makes mistakes too.
   - **Melody**: the pitch of your voice and of the original, both stretched to the same length and measured from each speaker's own middle, so you can see whether your voice rises and falls in the same places.
   - At the end: your average word score and the clips to say again.
+  - **✂ Trim** (⌥T): cut a breath, noise or a neighbour's words off the start or end of the clip right there. Drag the edges (← / → nudge the last one), check with ▶ First / Last 1.5 s, or use **Fit to the speech**. Save replaces the clip's sound and updates its Anki card; the first recorded sound is kept, so **Restore the original sound** brings it back. Trimming only shortens a clip: a word that was cut off when saving has to be saved again from the video.
 - Both use the clips shown (pick a video or search first), in order or shuffled.
 - **→ Anki** adds a clip as a card: the front plays the line, the back shows the sentence and translation. **Send new ones to Anki** does every clip shown.
 - **Save to Downloads** puts the sound files and `clips.tsv` (audio, sentence, translation, source) in `Downloads/Multi Subtitles clips`.

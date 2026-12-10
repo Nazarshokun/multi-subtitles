@@ -137,3 +137,10 @@ body.practicing { overflow: hidden; }
 .practice .pwave.melody { height: 90px; }
 .practice .srcheck { display: flex; margin: 4px 0; font-size: 13px; }
 .practice .spoken .diff { font-size: 19px; }
+.practice .trim { margin: 10px 0 4px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.practice .twave { height: 96px; background: var(--bg); touch-action: none; cursor: pointer; }
+.practice .trim .times { gap: 8px 18px; margin-top: 8px; }
+.practice .trim .grp { display: inline-flex; align-items: center; gap: 4px; }
+.practice .trim .nudge { width: 28px; padding: 2px 0; }
+.practice .trim output { min-width: 58px; text-align: center; font: 13px ui-monospace, monospace; }
+.practice button.on { border-color: var(--accent); }
