@@ -110,6 +110,43 @@ The extension creates a note type called *Multi Subtitles Clip* (fields Sentence
 
 Clips are recordings of the show's sound. Keep them for your own study and don't share them or upload them anywhere. Some sites may not allow recording their sound at all: if a clip comes out silent, the message on the video says so.
 
+## The method, and the research behind it
+
+The extension combines a few study methods that language-learning research has tested. In short:
+
+| Part | What the research found |
+| --- | --- |
+| Watching shows in the language | Learners pick up new words just from watching a full TV episode. Words that come up often are learned more, and so are words by learners who already know more (Peters & Webb, 2018). Watching gave about the same word gains as reading or listening (Feng & Webb, 2019). |
+| Subtitles in the same language | Learners understand video better with same-language subtitles than with none (Montero Perez et al., 2013, a meta-analysis). |
+| Two languages at once | Understanding is as good as with subtitles in your own language, but learners spend more time reading the translation (Wang & Pellicer-Sánchez, 2022a). Time spent looking at the new word itself, not at its translation, predicted which words were learned (Wang & Pellicer-Sánchez, 2022b). On a second viewing, attention moves to the language being learned (Zhong et al., 2026). |
+| Episode prep | Learning a programme's most frequent less-common words beforehand raises the share of words you know while you watch (Webb, 2010). This is a word-count study, not a learning experiment. |
+| Clips in Anki | Spreading practice out over time has a medium-to-large effect on second-language learning, across 48 experiments (Kim & Webb, 2022). Spaced recall with feedback beat studying and then cramming (Karataş et al., 2021). |
+| Shadowing | Shadowing improved how well learners hear the sounds of the language, and the listening of lower-level learners (Hamada, 2015). Eight weeks of short shadowing sessions, recording themselves, made learners' free speech easier to understand and more fluent; their accent did not change (Foote & McDonough, 2017). |
+| Melody score, Dictation | Not tested in these studies. Treat the melody score as a rough guide. |
+
+What this means for using it:
+
+- Keep the language you're learning on top, and look at the translation only when you're lost. On a second viewing, try it without the translation.
+- Save a handful of clips per episode and review them in Anki every day.
+- Shadow for about 10 minutes, a few times a week, and listen back to yourself.
+- The extension trains listening, vocabulary and imitation. To learn to say your own sentences you still need to talk with people.
+
+The summaries above come from the papers' abstracts and from how later papers describe them.
+
+### References
+
+- Feng, Y., & Webb, S. (2019). Learning vocabulary through reading, listening, and viewing. *Studies in Second Language Acquisition*. https://doi.org/10.1017/s0272263119000494
+- Foote, J. A., & McDonough, K. (2017). Using shadowing with mobile technology to improve L2 pronunciation. *Journal of Second Language Pronunciation, 3*(1). https://doi.org/10.1075/jslp.3.1.02foo
+- Hamada, Y. (2015). Shadowing: Who benefits and how? Uncovering a booming EFL teaching technique for listening comprehension. *Language Teaching Research*. https://doi.org/10.1177/1362168815597504
+- Karataş, N. B., Özemir, O., Lovelett, J. T., et al. (2021). Improving second language vocabulary learning and retention by leveraging memory enhancement techniques: A multidomain pedagogical approach. *Language Teaching Research*. https://doi.org/10.1177/13621688211053525
+- Kim, S. K., & Webb, S. (2022). The effects of spaced practice on second language learning: A meta-analysis. *Language Learning*. https://doi.org/10.1111/lang.12479
+- Montero Perez, M., Van Den Noortgate, W., & Desmet, P. (2013). Captioned video for L2 listening and vocabulary learning: A meta-analysis. *System*. https://doi.org/10.1016/j.system.2013.07.013
+- Peters, E., & Webb, S. (2018). Incidental vocabulary acquisition through viewing L2 television and factors that affect learning. *Studies in Second Language Acquisition*. https://doi.org/10.1017/s0272263117000407
+- Wang, A., & Pellicer-Sánchez, A. (2022a). Examining the effectiveness of bilingual subtitles for comprehension: An eye-tracking study. *Studies in Second Language Acquisition*. https://doi.org/10.1017/s0272263122000493
+- Wang, A., & Pellicer-Sánchez, A. (2022b). Incidental vocabulary learning from bilingual subtitled viewing: An eye-tracking study. *Language Learning*. https://doi.org/10.1111/lang.12495
+- Webb, S. (2010). Pre-learning low-frequency vocabulary in second language television programmes. *Language Teaching Research*. https://doi.org/10.1177/1362168810375371
+- Zhong, W., Yang, Y., & Liu, R. (2026). Effects of repeated viewing on attention to bilingual subtitles and L2 incidental vocabulary learning: An eye-tracking study. *TESOL Quarterly*. https://doi.org/10.1002/tesq.70153
+
 ## How it finds subtitles
 
 | Site | How it works |
