@@ -637,7 +637,7 @@ const Practice = (() => {
     if (S.i >= S.order.length) {
       // The last clip's page is gone: its frame loop, wave and handlers stop.
       S.view = {};
-      S.loop = S.redraw = S.trimRedraw = S.enter = S.repiece = null;
+      S.loop = S.redraw = S.trimRedraw = S.enter = S.repiece = S.clue = null;
       inner.append(summary());
     } else inner.append(S.mode === 'dictation' ? dictation(S.order[S.i]) : shadowing(S.order[S.i]));
     box.append(inner);
@@ -842,7 +842,9 @@ const Practice = (() => {
     more.hidden = !opts.more;
     row.append(
       tick('gaps', 'Only the gaps', 'Easier: the sentence is shown with some words missing; type only those', redo),
-      tick('clue', 'Show the translation', 'See the translation while you listen', redo),
+      tick('clue', 'Show the translation', 'See the translation while you listen', () => {
+        if (S.clue) S.clue(); // what you typed stays
+      }),
       tick('pieces', 'Long lines in pieces', 'A line with more than about 3.5 s of speech plays one piece at a time: type it, then Enter plays the next piece', () => {
         if (S.repiece) S.repiece(); // what you typed stays
       }),
@@ -852,9 +854,9 @@ const Practice = (() => {
         const r = box.querySelector('.rule');
         if (r) r.textContent = ruleText();
       }),
-      tick('weak', 'Weakest first', 'Clips you have never done, then those with the lowest best score', () => {
-        if (opts.weak) S.order = S.order.slice(0, S.i).concat(S.order.slice(S.i).sort(weakFirst));
-        show();
+      tick('weak', 'Weakest first', 'From the next clip: those you have never done, then those with the lowest best score', () => {
+        // The clip you are on stays, with what you typed; the ones after it are put in order.
+        if (opts.weak) S.order = S.order.slice(0, S.i + 1).concat(S.order.slice(S.i + 1).sort(weakFirst));
       }),
       ap);
     wrap.append(row, more);
@@ -958,9 +960,10 @@ const Practice = (() => {
     function showPieces() {
       const on = inPieces();
       setLb(playB, on ? `▶ Piece ${st.piece + 1} of ${st.pieces.length}` : '▶ Play');
-      nextPB.hidden = wholeB.hidden = !on;
+      wholeB.hidden = !on;
+      nextPB.hidden = !on || S.checked;
       nextPB.disabled = !morePieces();
-      setKey(nextPB, morePieces() ? '⏎' : ''); // Enter goes to one of the two
+      setKey(nextPB, morePieces() && !S.checked ? '⏎' : ''); // Enter goes to one of the two
       setKey(checkB, morePieces() ? '' : '⏎');
       if (ta) ta.placeholder = on ? 'Type what you hear. Enter plays the next piece; after the last one, it checks.' : 'Type what you hear, then press Enter';
       cv.title = (on ? 'Click a piece to hear it' : 'Click: play from here') + ' · Drag over a part: play it on a loop (click to stop)';
@@ -1135,7 +1138,7 @@ const Practice = (() => {
         line = `${r.right} of ${r.total} words right` + (r.close ? `, ${r.close} nearly` : '');
         diffEl = diffView(r.ops, hearWord);
       }
-      checkB.hidden = giveUp.hidden = skip.hidden = hintB.hidden = true;
+      checkB.hidden = giveUp.hidden = skip.hidden = hintB.hidden = nextPB.hidden = true;
       keys.hidden = rule.hidden = true;
       retryB.hidden = nextB.hidden = false;
       hintLine.hidden = true;
@@ -1171,6 +1174,7 @@ const Practice = (() => {
     S.listen = hear;
     S.again = again;
     S.retry = () => { if (S.checked) go(S.i); };
+    S.clue = () => { clue.hidden = !opts.clue || S.checked; }; // after Check the translation is in the result
     // Enter when the cursor is not in a field (after a click on the page): what Enter in the field does.
     S.enter = () => {
       if (S.checked) { go(S.i + 1); return; }

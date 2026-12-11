@@ -4,7 +4,8 @@
 // extension's local storage and goes only to api.anthropic.com.
 import { Anthropic, jsonSchemaOutputFormat } from './vendor/anthropic-sdk.js';
 
-const MODEL = 'claude-opus-5-5';
+const MODEL = 'claude-sonnet-5-5';
+const EFFORT = 'medium'; // the level Opus ran at; Sonnet's own default is high
 
 const SCHEMA = {
   type: 'object',
@@ -87,11 +88,11 @@ async function autoPick({ apiKey, lines, langs, level, count, focus, title, recu
   try {
     res = await client.beta.messages.parse({
       model: MODEL,
-      max_tokens: 16000,
+      max_tokens: 20000, // thinking counts too; without streaming the SDK allows up to about 21,000
       // If Claude declines on safety grounds, the API retries on a fallback model within the same call.
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      output_config: { effort: 'medium', format: jsonSchemaOutputFormat(SCHEMA) },
+      output_config: { effort: EFFORT, format: jsonSchemaOutputFormat(SCHEMA) },
       system,
       messages: [{ role: 'user', content: user }]
     }, { signal });
@@ -178,10 +179,10 @@ async function episodePrep({ apiKey, lines, langs, level, count, title, recurrin
   try {
     res = await client.beta.messages.parse({
       model: MODEL,
-      max_tokens: 16000,
+      max_tokens: 20000, // thinking counts too; without streaming the SDK allows up to about 21,000
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      output_config: { effort: 'medium', format: jsonSchemaOutputFormat(PREP_SCHEMA) },
+      output_config: { effort: EFFORT, format: jsonSchemaOutputFormat(PREP_SCHEMA) },
       system,
       messages: [{ role: 'user', content: user }]
     }, { signal });

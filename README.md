@@ -58,7 +58,7 @@ In the Phrases panel, **✨ Auto-pick** asks Claude to read the whole episode's 
 3. Click **Pick phrases**. Claude's choices appear with the reason and a note, and are highlighted in the list. Untick any you don't want.
 4. Click **Save picked clips**. The extension replays and records them (in as few jumps as possible), and with **Send to Anki** ticked adds them as cards. The note goes into the card's *Notes* field.
 
-Only the subtitle text is sent to Claude (model `claude-opus-5-5`), never the sound. The key stays in this browser's extension storage and goes only to `api.anthropic.com`. If Claude declines a request for safety reasons, the API retries it on a fallback model in the same call.
+Only the subtitle text is sent to Claude (model `claude-sonnet-5-5`), never the sound. The key stays in this browser's extension storage and goes only to `api.anthropic.com`. If Claude declines a request for safety reasons, the API retries it on a fallback model in the same call.
 
 ### Let Claude Code pick and save phrases (with your Claude subscription)
 
